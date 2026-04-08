@@ -1,0 +1,100 @@
+cacp-beta-repo/
+  .gitignore
+  AGENTS.md
+  ARCHITECTURE.md
+  ARCHITECTURE_PACKAGE.md
+  CHANGELOG.md
+  DECISIONS.md
+  HANDOFF.md
+  MEMORY.md
+  QA.md
+  README.md
+  ROADMAP.md
+  RULES.md
+  SKILLS.md
+  SPEC.md
+  TASKS.md
+  package.json
+  pnpm-workspace.yaml
+  tsconfig.base.json
+config/
+  env/
+    .env.example
+  defaults/
+    providers.json
+docs/
+  product/
+    beta-positioning.md
+  launch/
+    6-week-plan.md
+  architecture/
+    adapters.md
+  adr/
+    README.md
+  operations/
+    README.md
+agents/
+  prompts/
+    design-adapter.md
+    write-spec.md
+  templates/
+    prd-lite.md
+    release-checklist.md
+    technical-spec.md
+  examples/
+    example-feature-spec.md
+apps/
+  web/
+    README.md
+  api/
+    README.md
+  worker/
+    README.md
+  docs/
+    README.md
+packages/
+  domain/
+    README.md
+  orchestration/
+    README.md
+  adapters/
+    README.md
+  agent-os/
+    README.md
+  ui/
+    README.md
+  config/
+    README.md
+  observability/
+    README.md
+  sdk/
+    README.md
+  testing/
+    README.md
+infra/
+  docker/
+    README.md
+  compose/
+    README.md
+  migrations/
+    README.md
+  scripts/
+    README.md
+  deploy/
+    README.md
+tests/
+  e2e/
+    README.md
+  integration/
+    README.md
+  contract/
+    README.md
+  smoke/
+    README.md
+data/
+  seed/
+    README.md
+  fixtures/
+    README.md
+  local/
+    README.md
