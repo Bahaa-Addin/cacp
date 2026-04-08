@@ -1,0 +1,3 @@
+# infra/scripts
+
+Utility scripts.

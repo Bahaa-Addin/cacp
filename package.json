@@ -1,0 +1,33 @@
+{
+  "name": "cacp",
+  "private": true,
+  "version": "0.1.0",
+  "description": "CACP beta runnable monorepo skeleton",
+  "packageManager": "pnpm@11.11.1",
+  "workspaces": [
+    "apps/*",
+    "packages/*"
+  ],
+  "scripts": {
+    "dev": "pnpm dev:all",
+    "dev:all": "pnpm --parallel --filter @cacp/web --filter @cacp/api --filter @cacp/worker dev",
+    "build": "pnpm -r build",
+    "typecheck": "pnpm -r typecheck",
+    "test": "vitest run",
+    "lint": "biome check .",
+    "format": "biome format --write .",
+    "infra:up": "docker compose -f infra/compose/docker-compose.yml up -d",
+    "infra:down": "docker compose -f infra/compose/docker-compose.yml down -v",
+    "db:migrate": "tsx --conditions=development infra/scripts/migrate.ts"
+  },
+  "devDependencies": {
+    "@biomejs/biome": "^2.4.10",
+    "@types/node": "^25.5.2",
+    "@types/pg": "^8.20.0",
+    "@types/react": "^19.2.14",
+    "@types/react-dom": "^19.2.3",
+    "tsx": "^4.21.0",
+    "typescript": "^5.9.3",
+    "vitest": "^4.1.3"
+  }
+}

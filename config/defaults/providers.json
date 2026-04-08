@@ -1,0 +1,7 @@
+{
+  "modelProviderDefault": "openai-compatible",
+  "repoProviderDefault": "github",
+  "executionProviderDefault": "local-container",
+  "artifactStorageDefault": "local-or-s3-compatible",
+  "notificationProviderDefault": "in-app"
+}
