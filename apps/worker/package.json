@@ -1,0 +1,17 @@
+{
+  "name": "@cacp/worker",
+  "private": true,
+  "version": "0.1.0",
+  "type": "module",
+  "scripts": {
+    "dev": "tsx watch --conditions=development src/index.ts",
+    "build": "tsc -p tsconfig.json",
+    "start": "node dist/index.js",
+    "typecheck": "tsc --noEmit -p tsconfig.json"
+  },
+  "dependencies": {
+    "@cacp/adapters": "workspace:*",
+    "@cacp/config": "workspace:*",
+    "@cacp/orchestration": "workspace:*"
+  }
+}
