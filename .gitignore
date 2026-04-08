@@ -10,3 +10,4 @@ coverage
 .pnpm-store
 .vitest
 .DS_Store
+*.tsbuildinfo
