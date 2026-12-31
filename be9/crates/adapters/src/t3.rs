@@ -33,34 +33,37 @@ fn json(out: &str) -> Result<Value> {
 }
 
 impl T3 {
-    fn list(&self, bin: &Path, root: &Path, end: Instant) -> Result<Vec<Value>> {
+    fn list(&self, bin: &Path, root: &Path) -> Result<Vec<Value>> {
         let key = (bin.to_path_buf(), root.to_path_buf());
-        if let Some((at, rows)) = LIST.lock().unwrap().get(&key)
-            && at.elapsed() < Duration::from_secs(6)
+        let before = LIST.lock().unwrap().get(&key).cloned();
+        if let Some((at, rows)) = &before
+            && at.elapsed() < Duration::from_secs(15)
         {
             return Ok(rows.clone());
         }
         let path = root.to_string_lossy();
-        let left = end.saturating_duration_since(Instant::now());
-        let rows = match run(bin, &["thread", "list", "--project", &path, "--json"], root, None, left) {
+        let rows = match run(bin, &["thread", "list", "--project", &path, "--json"], root, None, CLI_TIMEOUT) {
             Ok(out) => json(&out)?.as_array().cloned().context("its thread list was not a list")?,
             // A project T3 Code has never opened has no threads.
             Err(e) if e.to_string().contains("No T3 Code project matches") => vec![],
-            Err(e) => return Err(e),
+            // One slow answer does not make every thread vanish from the screen.
+            Err(e) => match before {
+                Some((at, rows)) if at.elapsed() < Duration::from_secs(120) => return Ok(rows),
+                _ => return Err(e),
+            },
         };
         LIST.lock().unwrap().insert(key, (Instant::now(), rows.clone()));
         Ok(rows)
     }
 
-    fn place(&self, bin: &Path, root: &Path, id: &str, end: Instant) -> (String, String) {
+    fn place(&self, bin: &Path, root: &Path, id: &str) -> (String, String) {
         if let Some(p) = PLACE.lock().unwrap().get(id) {
             return p.clone();
         }
-        let left = end.saturating_duration_since(Instant::now());
-        if left.is_zero() || id.starts_with('-') {
+        if id.starts_with('-') {
             return Default::default();
         }
-        let Ok(v) = run(bin, &["thread", "show", id, "--messages", "0", "--json"], root, None, left).and_then(|o| json(&o))
+        let Ok(v) = run(bin, &["thread", "show", id, "--messages", "0", "--json"], root, None, CLI_TIMEOUT).and_then(|o| json(&o))
         else {
             return Default::default();
         };
@@ -88,12 +91,19 @@ impl Adapter for T3 {
         let Some(bin) = self.bin.as_deref() else {
             return Ok(Default::default());
         };
-        let end = Instant::now() + CLI_TIMEOUT;
-        let mut rows = self.list(bin, root, end)?;
+        let mut rows = self.list(bin, root)?;
         rows.sort_by(|a, b| b["updatedAt"].as_str().cmp(&a["updatedAt"].as_str()));
         let mut seen = Observation::default();
         let now = now();
-        for (i, r) in rows.iter().enumerate() {
+        // Asked at the same time, because each answer takes seconds on a busy machine.
+        let recent: Vec<&Value> = rows.iter().take(6).filter(|r| r["settled"] != true).collect();
+        let places: HashMap<&str, (String, String)> = each(&recent, |r| {
+            let id = r["threadId"].as_str().unwrap_or_default();
+            (id, self.place(bin, root, id))
+        })
+        .into_iter()
+        .collect();
+        for r in &rows {
             let get = |k: &str| r[k].as_str().unwrap_or_default();
             let last = time(get("updatedAt")).unwrap_or(0);
             if get("threadId").is_empty() || now - last >= RECENT {
@@ -106,11 +116,7 @@ impl Adapter for T3 {
             } else {
                 SessionState::Idle
             };
-            let (branch, worktree) = if i < 6 && r["settled"] != true {
-                self.place(bin, root, get("threadId"), end)
-            } else {
-                Default::default()
-            };
+            let (branch, worktree) = places.get(get("threadId")).cloned().unwrap_or_default();
             let provider = get("providerInstanceId").to_lowercase();
             let mut hints: Vec<String> = [branch, get("title").to_string()]
                 .into_iter()

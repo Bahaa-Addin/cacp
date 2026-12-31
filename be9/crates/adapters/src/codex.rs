@@ -5,8 +5,8 @@ use anyhow::{Context, Result, bail};
 use be9_core::{Observation, Session, SessionState, now};
 use serde_json::Value;
 use std::{
+    collections::HashSet,
     fs,
-    io::{BufRead, BufReader},
     path::{Path, PathBuf},
     sync::LazyLock,
 };
@@ -160,7 +160,7 @@ fn began_in(path: &Path) -> Option<String> {
         return Some(c.clone());
     }
     let mut first = String::new();
-    BufReader::new(fs::File::open(path).ok()?).read_line(&mut first).ok()?;
+    open(path)?.read_line(&mut first).ok()?;
     let v: Value = serde_json::from_str(&first).ok()?;
     let cwd = v["payload"]["cwd"].as_str()?.to_string();
     SEEN.lock().unwrap().insert(path.into(), cwd.clone());
@@ -190,26 +190,49 @@ impl Adapter for Codex {
         let now = now();
         let mut paths = vec![];
         walk(&self.home.join("sessions"), &mut paths);
-        let mut found = vec![];
-        let mut packed = 0;
-        for path in paths {
-            let name = path.to_string_lossy();
-            let Some(stat) = stat(&path).filter(|s| now - s.mtime < RECENT) else {
-                continue;
+        // While Codex compresses a session, both files can exist for a moment. The plain one wins.
+        let plain: HashSet<PathBuf> = paths.iter().filter(|p| !packed(p)).cloned().collect();
+        paths.retain(|p| {
+            let name = p.to_string_lossy();
+            name.ends_with(".jsonl") || (name.ends_with(".jsonl.zst") && !plain.contains(&p.with_extension("")))
+        });
+        enum Read {
+            Other,
+            Unreadable,
+            Ours(Box<Transcript>, i64),
+        }
+        let read = each(&paths, |path| {
+            let Some(stat) = stat(path).filter(|s| now - s.mtime < RECENT) else {
+                return Read::Other;
             };
-            if name.ends_with(".jsonl.zst") {
-                packed += 1;
+            match began_in(path) {
+                // A plain file may be too new to have its first line.
+                None if packed(path) => return Read::Unreadable,
+                Some(c) if inside(Path::new(&c), &roots) => {}
+                _ => return Read::Other,
             }
-            if !name.ends_with(".jsonl") || !began_in(&path).is_some_and(|c| inside(Path::new(&c), &roots)) {
-                continue;
+            match CACHE.read(path, &stat, line) {
+                Some(t) => {
+                    // Compressing a file may touch its date, so the last thing said in it counts.
+                    let said = t.turns.last().map(|x| x.last).filter(|_| packed(path));
+                    let last = said.map_or(stat.mtime, |s| s.min(stat.mtime));
+                    if now - last < RECENT { Read::Ours(Box::new(t), last) } else { Read::Other }
+                }
+                None => Read::Unreadable,
             }
-            if let Some(t) = CACHE.read(&path, &stat, line) {
-                found.push((t, stat.mtime));
+        });
+        let mut found = vec![];
+        let mut unreadable = 0;
+        for r in read {
+            match r {
+                Read::Ours(t, last) => found.push((*t, last)),
+                Read::Unreadable => unreadable += 1,
+                Read::Other => {}
             }
         }
-        if packed > 0 {
-            seen.problems
-                .push(format!("Codex has {packed} compressed sessions that Be9 cannot read."));
+        if unreadable > 0 {
+            let s = if unreadable == 1 { "" } else { "s" };
+            seen.problems.push(format!("Codex has {unreadable} session{s} that Be9 could not read."));
         }
         let (subs, mains): (Vec<_>, Vec<_>) = found.into_iter().partition(|(t, _)| t.parent.is_some());
         for (mut t, mut mtime) in mains {

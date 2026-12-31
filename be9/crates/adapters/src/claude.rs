@@ -2,7 +2,7 @@
 
 use crate::{Adapter, common::*};
 use anyhow::{Context, Result, bail};
-use be9_core::{Observation, Session, SessionState, now};
+use be9_core::{Observation, Round, Session, SessionState, now};
 use serde_json::Value;
 use std::{
     fs,
@@ -140,16 +140,12 @@ fn files(dir: &Path) -> Vec<PathBuf> {
 }
 
 impl Claude {
-    fn one(&self, path: &Path, roots: &[PathBuf], now: i64, seen: &mut Observation) {
-        let Some(mut stat_) = stat(path).filter(|s| now - s.mtime < RECENT) else {
-            return;
-        };
-        let Some(id) = path.file_stem().map(|s| s.to_string_lossy().into_owned()) else {
-            return;
-        };
-        let Some(mut t) = CACHE.read(path, &stat_, line) else { return };
+    fn one(&self, path: &Path, roots: &[PathBuf], now: i64) -> Option<(Session, Vec<Round>)> {
+        let mut stat_ = stat(path).filter(|s| now - s.mtime < RECENT)?;
+        let id = path.file_stem()?.to_string_lossy().into_owned();
+        let mut t = CACHE.read(path, &stat_, line)?;
         if t.cwd.is_empty() || !inside(Path::new(&t.cwd), roots) {
-            return;
+            return None;
         }
         t.id = id;
         for sub in files(&path.with_extension("").join("subagents")) {
@@ -160,7 +156,7 @@ impl Claude {
             }
         }
         if t.turns.is_empty() {
-            return;
+            return None;
         }
         let age = (now - stat_.mtime).max(0);
         let unfinished = t.unfinished(age);
@@ -174,8 +170,7 @@ impl Claude {
         };
         // A quiet file with a call still out may be a long command or a permission prompt in a terminal.
         let busy = unfinished && !t.open.is_empty() && age < STALE;
-        seen.rounds.extend(t.rounds(self.name(), self.id(), roots, age));
-        seen.sessions.push(Session {
+        let session = Session {
             id: t.id.clone(),
             tool: self.name().into(),
             title: clip(&t.prompt, 70),
@@ -185,7 +180,8 @@ impl Claude {
             task: None,
             hints: t.hints(),
             can_tell: self.bin.is_some() && state == SessionState::Idle && !busy,
-        });
+        };
+        Some((session, t.rounds(self.name(), self.id(), roots, age)))
     }
 }
 
@@ -216,6 +212,7 @@ impl Adapter for Claude {
         // Folder names lose punctuation, so they only narrow the search. The cwd inside decides.
         let slugs: Vec<String> = roots.iter().map(|r| slug(r)).collect();
         let now = now();
+        let mut paths = vec![];
         for e in fs::read_dir(&dir)
             .with_context(|| "its transcripts could not be listed")?
             .flatten()
@@ -226,9 +223,13 @@ impl Adapter for Claude {
             }
             for f in fs::read_dir(e.path()).into_iter().flatten().flatten() {
                 if f.path().extension().is_some_and(|x| x == "jsonl") {
-                    self.one(&f.path(), &roots, now, &mut seen);
+                    paths.push(f.path());
                 }
             }
+        }
+        for (session, rounds) in each(&paths, |p| self.one(p, &roots, now)).into_iter().flatten() {
+            seen.sessions.push(session);
+            seen.rounds.extend(rounds);
         }
         Ok(seen)
     }

@@ -194,6 +194,42 @@ fn codex_rounds_tell_and_a_failed_start() {
 }
 
 #[test]
+fn codex_reads_compressed_sessions() {
+    let t = Temp::new("codex-zst");
+    let r = t.root().display().to_string();
+    let rollout = |id: &str, cwd: &str, year: &str| {
+        format!(
+            r#"{{"timestamp":"{year}-01-02T03:00:00Z","type":"session_meta","payload":{{"id":"{id}","cwd":"{cwd}"}}}}
+{{"timestamp":"{year}-01-02T03:00:01Z","type":"event_msg","payload":{{"type":"task_started","turn_id":"u1"}}}}
+{{"timestamp":"{year}-01-02T03:00:09Z","type":"event_msg","payload":{{"type":"task_complete","turn_id":"u1"}}}}
+"#
+        )
+    };
+    let put = |name: &str, bytes: &[u8]| {
+        let p = t.file(&format!("codex/sessions/2026/{name}"), "");
+        fs::write(p, bytes).unwrap();
+    };
+    let pack = |text: String| zstd::encode_all(text.as_bytes(), 3).unwrap();
+    put("a.jsonl.zst", &pack(rollout("ours", &r, "2099")));
+    put("b.jsonl.zst", &pack(rollout("elsewhere", "/somewhere/else", "2099")));
+    // Compressed today, but quiet for years.
+    put("c.jsonl.zst", &pack(rollout("old", &r, "2020")));
+    // Codex is compressing this one right now.
+    put("d.jsonl", rollout("both", &r, "2099").as_bytes());
+    put("d.jsonl.zst", &pack(rollout("both", &r, "2099")));
+    put("e.jsonl.zst", b"not zstd at all");
+    let codex = Codex { home: t.0.join("codex"), bin: None };
+    for _ in 0..2 {
+        let seen = codex.observe(&t.root()).unwrap();
+        let mut ids: Vec<&str> = seen.sessions.iter().map(|s| s.id.as_str()).collect();
+        ids.sort();
+        assert_eq!(ids, ["both", "ours"]);
+        assert_eq!(seen.rounds.len(), 2);
+        assert_eq!(seen.problems, ["Codex has 1 session that Be9 could not read."]);
+    }
+}
+
+#[test]
 fn t3_and_orca_through_their_tools() {
     let t = Temp::new("orch");
     let root = t.root().display().to_string();
@@ -253,6 +289,16 @@ esac"#,
     };
     let seen = observe_with(&[Box::new(down) as Box<dyn Adapter>], &t.0);
     assert_eq!(seen.problems, ["Orca could not be read: Orca is not running."]);
+
+    // The reason is found in an answer spread over lines too, when the tool also fails.
+    let failed = Orca {
+        bin: Some(t.tool(
+            "orca-failed",
+            r#"printf '{\n "ok": false,\n "error": {\n  "message": "The app is closed."\n }\n}\n'; exit 1"#,
+        )),
+    };
+    let seen = observe_with(&[Box::new(failed) as Box<dyn Adapter>], &t.0);
+    assert_eq!(seen.problems, ["Orca could not be read: The app is closed."]);
 }
 
 #[test]

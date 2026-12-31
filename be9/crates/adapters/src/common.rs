@@ -10,7 +10,11 @@ use std::{
     os::unix::process::CommandExt,
     path::{Component, Path, PathBuf},
     process::{Command, Stdio},
-    sync::{LazyLock, Mutex, mpsc},
+    sync::{
+        LazyLock, Mutex,
+        atomic::{AtomicUsize, Ordering},
+        mpsc,
+    },
     thread,
     time::{Duration, Instant, UNIX_EPOCH},
 };
@@ -20,7 +24,8 @@ pub const RECENT: i64 = 30 * 86_400;
 pub const LIVE: i64 = 120;
 /// An unfinished turn is given up on after this long without a line.
 pub const STALE: i64 = 3600;
-pub const CLI_TIMEOUT: Duration = Duration::from_secs(3);
+/// Generous, because the tools are slow to start on a busy machine. Nothing on screen waits for this.
+pub const CLI_TIMEOUT: Duration = Duration::from_secs(10);
 
 /// Answers kept for a few seconds, with when they were given.
 pub type Recent<K, V> = LazyLock<Mutex<HashMap<K, (Instant, V)>>>;
@@ -86,10 +91,39 @@ pub fn run(bin: &Path, args: &[&str], cwd: &Path, input: Option<&str>, timeout: 
     let out = out.recv_timeout(left().max(grace)).unwrap_or_default();
     if !status.success() {
         let err = err.recv_timeout(grace).unwrap_or_default();
-        let text = if err.trim().is_empty() { &out } else { &err };
-        bail!("{}", last_line(text));
+        bail!("{}", reason(&out, &err));
     }
     Ok(out)
+}
+
+/// Why a command failed, in the tool's own words. Many tools print `{"error":{"message":"..."}}`.
+fn reason(out: &str, err: &str) -> String {
+    let said = [err, out].into_iter().find_map(|text| {
+        let v: Value = serde_json::from_str(text.get(text.find('{')?..)?.trim()).ok()?;
+        let e = [&v["error"]["message"], &v["error"], &v["message"]];
+        e.into_iter().find_map(|m| m.as_str()).map(|m| clip(m, 160).trim_end_matches('.').to_string())
+    });
+    said.unwrap_or_else(|| last_line(if err.trim().is_empty() { out } else { err }))
+}
+
+/// Runs `f` on every item, several at a time, and keeps the order.
+pub fn each<T: Sync, R: Send>(items: &[T], f: impl Fn(&T) -> R + Sync) -> Vec<R> {
+    let next = AtomicUsize::new(0);
+    let threads = thread::available_parallelism().map_or(4, |n| n.get()).min(8).min(items.len());
+    let mut out: Vec<(usize, R)> = thread::scope(|s| {
+        let work = || {
+            let mut mine = vec![];
+            loop {
+                let i = next.fetch_add(1, Ordering::Relaxed);
+                let Some(x) = items.get(i) else { return mine };
+                mine.push((i, f(x)));
+            }
+        };
+        let running: Vec<_> = (0..threads).map(|_| s.spawn(work)).collect();
+        running.into_iter().flat_map(|t| t.join().unwrap_or_else(|e| std::panic::resume_unwind(e))).collect()
+    });
+    out.sort_by_key(|x| x.0);
+    out.into_iter().map(|x| x.1).collect()
 }
 
 fn last_line(text: &str) -> String {
@@ -171,6 +205,7 @@ pub fn roots(root: &Path) -> Vec<PathBuf> {
         return v.clone();
     }
     let mut out = vec![root.to_path_buf()];
+    let mut complete = false;
     let mut add = |p: PathBuf| {
         if !out.contains(&p) {
             out.push(p);
@@ -186,6 +221,7 @@ pub fn roots(root: &Path) -> Vec<PathBuf> {
             ask(&["rev-parse", "--show-prefix"]),
             ask(&["worktree", "list", "--porcelain"]),
         ) {
+            complete = true;
             for w in list.lines().filter_map(|l| l.strip_prefix("worktree ")) {
                 let p = Path::new(w).join(prefix.trim().trim_end_matches('/'));
                 // `join("")` leaves a trailing slash.
@@ -193,10 +229,12 @@ pub fn roots(root: &Path) -> Vec<PathBuf> {
             }
         }
     }
-    CACHE
-        .lock()
-        .unwrap()
-        .insert(root.to_path_buf(), (Instant::now(), out.clone()));
+    let mut cache = CACHE.lock().unwrap();
+    // When git does not answer, the worktrees it named before still count.
+    if !complete && let Some((_, before)) = cache.get(root) {
+        out = before.clone();
+    }
+    cache.insert(root.to_path_buf(), (Instant::now(), out.clone()));
     out
 }
 
@@ -374,7 +412,22 @@ pub fn stat(path: &Path) -> Option<Seen> {
     Some(Seen { size: m.len(), mtime })
 }
 
-#[derive(Default)]
+/// Whether this file is compressed.
+pub fn packed(path: &Path) -> bool {
+    path.extension().is_some_and(|x| x == "zst")
+}
+
+/// Opens a transcript for reading from its start, compressed or not.
+pub fn open(path: &Path) -> Option<Box<dyn BufRead>> {
+    let file = fs::File::open(path).ok()?;
+    Some(if packed(path) {
+        Box::new(BufReader::new(zstd::Decoder::new(file).ok()?))
+    } else {
+        Box::new(BufReader::new(file))
+    })
+}
+
+#[derive(Default, Clone)]
 struct Cached {
     size: u64,
     mtime: i64,
@@ -388,17 +441,23 @@ pub struct Cache(Mutex<HashMap<PathBuf, Cached>>);
 
 impl Cache {
     pub fn read(&self, path: &Path, seen: &Seen, line: impl Fn(&mut Transcript, &Value)) -> Option<Transcript> {
-        let mut map = self.0.lock().unwrap_or_else(|e| e.into_inner());
-        let c = map.entry(path.to_path_buf()).or_default();
+        let map = || self.0.lock().unwrap_or_else(|e| e.into_inner());
+        // Not held while reading, so that several files can be read at once.
+        let mut c = map().get(path).cloned().unwrap_or_default();
         if c.size == seen.size && c.mtime == seen.mtime {
-            return Some(c.parsed.clone());
+            return Some(c.parsed);
         }
-        if seen.size < c.size {
-            *c = Cached::default();
+        // A compressed file has no place to go on from.
+        if seen.size < c.size || packed(path) {
+            c = Cached::default();
         }
-        let mut file = fs::File::open(path).ok()?;
-        file.seek(SeekFrom::Start(c.offset)).ok()?;
-        let mut reader = BufReader::new(file);
+        let mut reader = if packed(path) {
+            open(path)?
+        } else {
+            let mut file = fs::File::open(path).ok()?;
+            file.seek(SeekFrom::Start(c.offset)).ok()?;
+            Box::new(BufReader::new(file))
+        };
         let mut buf = Vec::new();
         loop {
             buf.clear();
@@ -413,6 +472,8 @@ impl Cache {
             }
         }
         (c.size, c.mtime) = (seen.size, seen.mtime);
-        Some(c.parsed.clone())
+        let parsed = c.parsed.clone();
+        map().insert(path.to_path_buf(), c);
+        Some(parsed)
     }
 }

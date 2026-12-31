@@ -51,5 +51,7 @@ The repo now boots as a runnable three-app monorepo with shared packages, SQL mi
 
 # Be9 handoff (2026-12-31)
 - Works: core rules, importer, CLI, terminal view and desktop app. Run `cargo test` in `be9/`, and `cargo test -p be9-desktop` for the app.
-- Not proven yet: telling or starting a real Claude Code, Codex, T3 Code or Orca session; Codex, T3 Code and Orca reading was written from their source and docs, not from live data.
-- Next: run it against real sessions, fix what the formats show, then package a signed macOS app.
+- Reading was run on a Mac with hundreds of real Claude Code, Codex and T3 Code sessions. That led to reading Codex's compressed sessions, longer waits for slow tools, and clearer reasons when one fails. No real Orca session of the project was there to read.
+- Not proven yet: telling or starting a real session in any of the four tools.
+- Mac binaries for both chips are built by the `be9` workflow (artifact `be9-mac`, not signed).
+- Next: open the desktop app on real data, tell a real session, then package a signed macOS app.
