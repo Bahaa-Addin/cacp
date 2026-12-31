@@ -1,0 +1,22 @@
+[workspace]
+resolver = "2"
+members = ["crates/core", "crates/adapters", "crates/cli", "crates/tui", "crates/desktop"]
+# `cargo build` alone makes the terminal tools. The desktop app pulls in GPUI: `cargo build -p be9-desktop`.
+default-members = ["crates/core", "crates/adapters", "crates/cli", "crates/tui"]
+
+[workspace.package]
+version = "0.1.0"
+edition = "2024"
+license = "Apache-2.0"
+
+[workspace.dependencies]
+be9-core = { path = "crates/core" }
+be9-adapters = { path = "crates/adapters" }
+be9-tui = { path = "crates/tui" }
+serde = { version = "1", features = ["derive"] }
+serde_json = "1"
+toml = "0.9"
+anyhow = "1"
+
+[profile.dev]
+debug = "line-tables-only"

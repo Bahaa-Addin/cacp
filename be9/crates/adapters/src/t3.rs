@@ -1,0 +1,176 @@
+//! T3 Code, through `t3 thread`. Its threads carry no file changes: rounds come from the agent inside.
+
+use crate::{Adapter, KIND, common::*};
+use anyhow::{Context, Result, anyhow, bail};
+use be9_core::{Observation, Session, SessionState, now};
+use serde_json::Value;
+use std::{
+    collections::HashMap,
+    path::{Path, PathBuf},
+    sync::{LazyLock, Mutex},
+    time::{Duration, Instant},
+};
+
+pub struct T3 {
+    pub bin: Option<PathBuf>,
+}
+
+impl Default for T3 {
+    fn default() -> Self {
+        Self { bin: which("t3") }
+    }
+}
+
+type Key = (PathBuf, PathBuf);
+/// Each call starts a Node program, so the list is kept for a few seconds.
+static LIST: Recent<Key, Vec<Value>> = LazyLock::new(Default::default);
+/// Branch and worktree of a thread, asked once.
+static PLACE: LazyLock<Mutex<HashMap<String, (String, String)>>> = LazyLock::new(Default::default);
+
+fn json(out: &str) -> Result<Value> {
+    let from = out.find(['[', '{']).context("it did not answer with JSON")?;
+    Ok(serde_json::from_str(&out[from..])?)
+}
+
+impl T3 {
+    fn list(&self, bin: &Path, root: &Path, end: Instant) -> Result<Vec<Value>> {
+        let key = (bin.to_path_buf(), root.to_path_buf());
+        if let Some((at, rows)) = LIST.lock().unwrap().get(&key)
+            && at.elapsed() < Duration::from_secs(6)
+        {
+            return Ok(rows.clone());
+        }
+        let path = root.to_string_lossy();
+        let left = end.saturating_duration_since(Instant::now());
+        let rows = match run(bin, &["thread", "list", "--project", &path, "--json"], root, None, left) {
+            Ok(out) => json(&out)?.as_array().cloned().context("its thread list was not a list")?,
+            // A project T3 Code has never opened has no threads.
+            Err(e) if e.to_string().contains("No T3 Code project matches") => vec![],
+            Err(e) => return Err(e),
+        };
+        LIST.lock().unwrap().insert(key, (Instant::now(), rows.clone()));
+        Ok(rows)
+    }
+
+    fn place(&self, bin: &Path, root: &Path, id: &str, end: Instant) -> (String, String) {
+        if let Some(p) = PLACE.lock().unwrap().get(id) {
+            return p.clone();
+        }
+        let left = end.saturating_duration_since(Instant::now());
+        if left.is_zero() || id.starts_with('-') {
+            return Default::default();
+        }
+        let Ok(v) = run(bin, &["thread", "show", id, "--messages", "0", "--json"], root, None, left).and_then(|o| json(&o))
+        else {
+            return Default::default();
+        };
+        let get = |k: &str| v["thread"][k].as_str().unwrap_or_default().to_string();
+        let place = (get("branch"), get("worktreePath"));
+        PLACE.lock().unwrap().insert(id.into(), place.clone());
+        place
+    }
+}
+
+impl Adapter for T3 {
+    fn id(&self) -> &'static str {
+        "t3"
+    }
+
+    fn name(&self) -> &'static str {
+        "T3 Code"
+    }
+
+    fn present(&self) -> bool {
+        self.bin.is_some()
+    }
+
+    fn observe(&self, root: &Path) -> Result<Observation> {
+        let Some(bin) = self.bin.as_deref() else {
+            return Ok(Default::default());
+        };
+        let end = Instant::now() + CLI_TIMEOUT;
+        let mut rows = self.list(bin, root, end)?;
+        rows.sort_by(|a, b| b["updatedAt"].as_str().cmp(&a["updatedAt"].as_str()));
+        let mut seen = Observation::default();
+        let now = now();
+        for (i, r) in rows.iter().enumerate() {
+            let get = |k: &str| r[k].as_str().unwrap_or_default();
+            let last = time(get("updatedAt")).unwrap_or(0);
+            if get("threadId").is_empty() || now - last >= RECENT {
+                continue;
+            }
+            let state = if r["waitingForInput"] == true || get("status") == "waiting" {
+                SessionState::Waiting
+            } else if matches!(get("status"), "preparing" | "queued" | "starting" | "running") {
+                SessionState::Working
+            } else {
+                SessionState::Idle
+            };
+            let (branch, worktree) = if i < 6 && r["settled"] != true {
+                self.place(bin, root, get("threadId"), end)
+            } else {
+                Default::default()
+            };
+            let provider = get("providerInstanceId").to_lowercase();
+            let mut hints: Vec<String> = [branch, get("title").to_string()]
+                .into_iter()
+                .filter(|h| !h.is_empty())
+                .collect();
+            hints.extend(
+                ["claude", "codex"]
+                    .iter()
+                    .filter(|k| provider.contains(*k))
+                    .map(|k| format!("{KIND}{k}")),
+            );
+            seen.sessions.push(Session {
+                id: get("threadId").into(),
+                tool: self.name().into(),
+                title: clip(get("title"), 70),
+                cwd: if worktree.is_empty() {
+                    root.to_string_lossy().into_owned()
+                } else {
+                    worktree
+                },
+                state,
+                last,
+                task: None,
+                hints,
+                can_tell: r["readOnly"].is_null() || r["readOnly"] == false,
+            });
+        }
+        Ok(seen)
+    }
+
+    fn tell(&self, root: &Path, session: &Session, text: &str) -> Result<()> {
+        let bin = self.bin.as_deref().context("T3 Code is not installed here.")?;
+        let id = crate::handle(self.name(), &session.id);
+        if id.starts_with('-') {
+            bail!("That thread id is not valid.");
+        }
+        // "-" makes t3 read the message from input, so no text is ever taken for a flag.
+        run(
+            bin,
+            &["thread", "send", &id, "-", "--json"],
+            root,
+            Some(text),
+            Duration::from_secs(20),
+        )
+        .map(drop)
+        .map_err(|e| anyhow!("T3 Code did not take it: {e}."))
+    }
+
+    fn start(&self, root: &Path, title: &str, brief: &str) -> Result<()> {
+        let bin = self.bin.as_deref().context("T3 Code is not installed here.")?;
+        let path = root.to_string_lossy();
+        let title = clip(title.trim_start_matches('-'), 70);
+        run(
+            bin,
+            &["thread", "start", &path, "-", "--title", &title, "--json"],
+            root,
+            Some(brief),
+            Duration::from_secs(60),
+        )
+        .map(drop)
+        .map_err(|e| anyhow!("T3 Code did not start it: {e}."))
+    }
+}

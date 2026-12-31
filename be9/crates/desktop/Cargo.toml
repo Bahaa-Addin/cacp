@@ -1,0 +1,13 @@
+[package]
+name = "be9-desktop"
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+
+[dependencies]
+be9-core.workspace = true
+be9-adapters.workspace = true
+anyhow.workspace = true
+gpui = "0.3.0"
+gpui_platform = { version = "0.3.0", features = ["x11", "wayland", "font-kit"] }
+unicode-segmentation = "1"

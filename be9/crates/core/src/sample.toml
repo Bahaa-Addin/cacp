@@ -1,0 +1,297 @@
+[project]
+name = "Lantern"
+intent = "A trip planner a family can trust: one shared plan that stays right when flights change."
+phase = "P2"
+
+[[phase]]
+id = "P1"
+name = "Foundations"
+promise = "Sign in, save a trip and see it again on another phone."
+[[phase]]
+id = "P2"
+name = "Shared trips"
+promise = "Two people edit one trip at the same time and both see the same plan."
+[[phase]]
+id = "P3"
+name = "Live changes"
+promise = "When a flight moves, the plan moves with it and everyone is told."
+
+[[module]]
+id = "store"
+name = "Trip store"
+job = "Keeps every trip and its history."
+paths = ["crates/store"]
+[[module]]
+id = "auth"
+name = "Accounts"
+job = "Knows who is asking and which trips they may see."
+paths = ["crates/auth"]
+[[module]]
+id = "sync"
+name = "Sync"
+job = "Merges edits from two phones without losing either."
+needs = ["store", "auth"]
+paths = ["crates/sync"]
+[[module]]
+id = "api"
+name = "API"
+job = "The only door between the apps and the data."
+needs = ["store", "auth", "sync"]
+paths = ["services/api"]
+[[module]]
+id = "flights"
+name = "Flight watch"
+job = "Notices when a flight changes."
+needs = ["store"]
+paths = ["services/flights"]
+[[module]]
+id = "app"
+name = "Phone app"
+job = "What the family sees and touches."
+needs = ["api"]
+paths = ["apps/phone"]
+[[module]]
+id = "alerts"
+name = "Alerts"
+job = "Tells the right person, once."
+needs = ["flights", "api"]
+paths = ["services/alerts"]
+[[module]]
+id = "kit"
+name = "Design kit"
+job = "Colors, type and the pieces the app is made of."
+paths = ["packages/kit"]
+
+# P1
+[[task]]
+id = "L-1"
+title = "Trip schema"
+phase = "P1"
+module = "store"
+size = "M"
+status = "done"
+[[task]]
+id = "L-2"
+title = "Save and load a trip"
+phase = "P1"
+module = "store"
+needs = ["L-1"]
+status = "done"
+[[task]]
+id = "L-3"
+title = "Sign in with email"
+phase = "P1"
+module = "auth"
+status = "done"
+[[task]]
+id = "L-4"
+title = "Trip endpoints"
+phase = "P1"
+module = "api"
+needs = ["L-2", "L-3"]
+status = "done"
+[[task]]
+id = "L-5"
+title = "First trip screen"
+phase = "P1"
+module = "app"
+size = "L"
+needs = ["L-4"]
+status = "done"
+[[task]]
+id = "L-6"
+title = "Base components"
+phase = "P1"
+module = "kit"
+weight = "support"
+status = "done"
+[[task]]
+id = "L-7"
+title = "Dark theme"
+phase = "P1"
+module = "kit"
+size = "S"
+weight = "polish"
+needs = ["L-6"]
+
+# P2
+[[task]]
+id = "L-10"
+title = "Invite a person"
+phase = "P2"
+module = "auth"
+needs = ["L-3"]
+status = "done"
+[[task]]
+id = "L-11"
+title = "Edit log"
+phase = "P2"
+module = "sync"
+needs = ["L-2"]
+status = "done"
+goal = "Every edit is a small record that can be replayed on another phone."
+[[task]]
+id = "L-12"
+title = "Merge two edits"
+phase = "P2"
+module = "sync"
+size = "L"
+needs = ["L-11"]
+status = "doing"
+goal = "Two phones that edited apart end up with the same trip."
+done_when = ["Two edits to different days both survive", "Two edits to one stop follow the merge rule", "A replay gives the same trip every time"]
+[[task]]
+id = "L-13"
+title = "Live connection"
+phase = "P2"
+module = "api"
+needs = ["L-11", "L-10"]
+status = "doing"
+goal = "An open trip receives the other person's edit within a second."
+done_when = ["An edit on one phone shows on the other", "A dropped connection resumes by itself"]
+[[task]]
+id = "L-14"
+title = "Shared trip screen"
+phase = "P2"
+module = "app"
+size = "L"
+needs = ["L-13"]
+goal = "Two people can see each other's edits land."
+done_when = ["Both names show on the trip", "An edit by the other person is marked"]
+[[task]]
+id = "L-15"
+title = "Conflict message"
+phase = "P2"
+module = "app"
+size = "S"
+needs = ["L-12", "L-14"]
+[[task]]
+id = "L-16"
+title = "Try it with one real family"
+phase = "P2"
+module = "app"
+owner = "person"
+needs = ["L-15"]
+[[task]]
+id = "L-17"
+title = "Leave a trip"
+phase = "P2"
+module = "auth"
+size = "S"
+needs = ["L-10"]
+[[task]]
+id = "L-18"
+title = "Pick the invite wording"
+phase = "P2"
+module = "auth"
+size = "S"
+weight = "support"
+owner = "person"
+goal = "One sentence that a grandparent understands."
+needs = ["L-10"]
+[[task]]
+id = "L-19"
+title = "Sync load test"
+phase = "P2"
+module = "sync"
+weight = "support"
+needs = ["L-12"]
+[[task]]
+id = "L-20"
+title = "Avatar component"
+phase = "P2"
+module = "kit"
+size = "S"
+weight = "support"
+status = "done"
+[[task]]
+id = "L-21"
+title = "Button hover states"
+phase = "P2"
+module = "kit"
+size = "S"
+weight = "polish"
+status = "doing"
+[[task]]
+id = "L-22"
+title = "Rename API error types"
+phase = "P2"
+module = "api"
+size = "S"
+weight = "polish"
+[[task]]
+id = "L-23"
+title = "Trip card animation"
+phase = "P2"
+module = "app"
+size = "S"
+weight = "polish"
+
+# P3
+[[task]]
+id = "L-30"
+title = "Flight feed"
+phase = "P3"
+module = "flights"
+size = "L"
+[[task]]
+id = "L-31"
+title = "Detect a change"
+phase = "P3"
+module = "flights"
+needs = ["L-30"]
+[[task]]
+id = "L-32"
+title = "Move the plan"
+phase = "P3"
+module = "sync"
+size = "L"
+needs = ["L-31", "L-12"]
+[[task]]
+id = "L-33"
+title = "Tell everyone once"
+phase = "P3"
+module = "alerts"
+needs = ["L-32"]
+[[task]]
+id = "L-34"
+title = "Quiet hours"
+phase = "P3"
+module = "alerts"
+size = "S"
+weight = "support"
+needs = ["L-33"]
+[[task]]
+id = "L-35"
+title = "Change screen"
+phase = "P3"
+module = "app"
+needs = ["L-33"]
+
+[[decision]]
+id = "D-1"
+question = "When two people move the same stop, whose change wins?"
+why = "Merging cannot finish until this rule is fixed."
+recommended = 0
+holds = ["L-12"]
+[[decision.option]]
+title = "The latest change wins"
+then = "Simple and quick. The other person sees that their change was replaced."
+[[decision.option]]
+title = "Ask the two people"
+then = "Nobody loses an edit, but every clash interrupts someone."
+[[decision.option]]
+title = "The trip owner wins"
+then = "Predictable, but guests may feel ignored."
+
+[[decision]]
+id = "D-2"
+question = "Which company supplies flight data?"
+why = "Only the next phase needs it."
+holds = ["L-30"]
+[[decision.option]]
+title = "The cheaper feed"
+then = "Updates every 15 minutes."
+[[decision.option]]
+title = "The live feed"
+then = "Updates in seconds and costs about ten times more."

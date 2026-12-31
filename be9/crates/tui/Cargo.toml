@@ -1,0 +1,12 @@
+[package]
+name = "be9-tui"
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+
+[dependencies]
+be9-core.workspace = true
+be9-adapters.workspace = true
+anyhow.workspace = true
+ratatui = "0.30"
+unicode-width = "0.2"

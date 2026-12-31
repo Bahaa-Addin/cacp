@@ -1,0 +1,13 @@
+[package]
+name = "be9"
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+
+[dependencies]
+be9-core.workspace = true
+be9-adapters.workspace = true
+be9-tui.workspace = true
+anyhow.workspace = true
+serde_json.workspace = true
+toml.workspace = true
