@@ -542,7 +542,9 @@ impl Snapshot {
             phase: open_view.map(|p| p.phase.name.as_str()),
             core_total: open_view.map_or(0, |p| p.core_total),
             core_left: open_view.map_or(0, |p| p.core_total - p.core_done),
-            all_shipped: !phases.is_empty() && phases.iter().all(|p| p.shipped),
+            // Phases ship in order, and a plan may have been imported with its first ones behind it.
+            all_shipped: phases.last().is_some_and(|p| p.shipped),
+            again: counted_from > 0,
             last_round: rounds.iter().map(|r| r.round.ended).max().map(|t| t.max(started.unwrap_or(t))),
             now,
         });

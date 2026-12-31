@@ -106,7 +106,7 @@ fn answering_a_drift_starts_the_count_again() {
     let mut log: Vec<Entry> = (0..5).map(|i| at(60 - i, round(&format!("r{i}"), None, &["elsewhere/a"]))).collect();
     assert_eq!(build(&log).course.heading, Heading::Drifting);
     log.push(at(1, Event::Accept));
-    assert_eq!(build(&log).course.heading, Heading::JustStarting);
+    assert_eq!(build(&log).course.heading, Heading::Watching);
 }
 
 #[test]

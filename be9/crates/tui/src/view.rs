@@ -102,7 +102,7 @@ fn wake(p: &mut Pane, y: i32, short: bool) -> i32 {
         Heading::Drifting => "↘",
         Heading::Stalled => "‖",
         Heading::ReadyToShip => "▶║",
-        Heading::JustStarting => "▷",
+        Heading::JustStarting | Heading::Watching => "▷",
     };
     let n = app.queue().len();
     let need = match (n, short) {

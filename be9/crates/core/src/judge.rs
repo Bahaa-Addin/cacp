@@ -42,6 +42,8 @@ pub struct Judged {
 #[serde(rename_all = "snake_case")]
 pub enum Heading {
     JustStarting,
+    /// The person just stepped in or a phase just opened, so the count began again.
+    Watching,
     OnCourse,
     Drifting,
     Stalled,
@@ -52,6 +54,7 @@ impl Heading {
     pub fn label(self) -> &'static str {
         match self {
             Heading::JustStarting => "Just starting",
+            Heading::Watching => "Watching",
             Heading::OnCourse => "On course",
             Heading::Drifting => "Drifting",
             Heading::Stalled => "Stalled",
@@ -180,6 +183,8 @@ pub(crate) struct Facts<'a> {
     pub core_left: usize,
     pub all_shipped: bool,
     pub last_round: Option<i64>,
+    /// Earlier rounds exist that no longer count.
+    pub again: bool,
     pub now: i64,
 }
 
@@ -205,7 +210,10 @@ pub(crate) fn course(f: Facts) -> Course {
         (Heading::Stalled, format!("Stalled. No round has landed in {}.", crate::duration(q)))
     } else if total < f.limits.min_rounds {
         let rounds = if total == 0 { "No rounds".into() } else { count(total, "round", "rounds") };
-        (Heading::JustStarting, format!("Just starting. {rounds} so far, too few to judge."))
+        match f.again {
+            true => (Heading::Watching, format!("Watching. {rounds} since the count began again, too few to judge.")),
+            false => (Heading::JustStarting, format!("Just starting. {rounds} so far, too few to judge.")),
+        }
     } else if not_core as f32 > f.limits.drift_share * total as f32 {
         let what = match (side, off) {
             (_, 0) => "side work",
