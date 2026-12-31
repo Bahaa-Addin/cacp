@@ -7,6 +7,7 @@ pub fn plan() -> Plan {
 }
 
 pub fn log(now: i64) -> Vec<Entry> {
+    #[allow(clippy::type_complexity)]
     // Minutes ago, session, tool, task, files.
     let rounds: &[(i64, &str, &str, Option<&str>, &[&str])] = &[
         (460, "s1", "Claude Code", Some("L-11"), &["crates/sync/src/log.rs"]),

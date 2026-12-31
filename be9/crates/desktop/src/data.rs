@@ -68,34 +68,6 @@ fn stamp(dir: &Path) -> Vec<(PathBuf, Option<SystemTime>, u64)> {
     v
 }
 
-/// Words the person wrote for work that no session is on yet.
-pub struct Fresh {
-    pub task: Option<String>,
-    pub text: String,
-}
-
-const PLAN_FIRST: &str = "Do not build anything yet. First write the plan for this project into the .be9 folder: \
-phases that can each ship, the parts of the system, and the tasks, with what makes each one done. \
-Run `be9 --help` to see how. Ask with `be9 ask` when only the person can decide something. Then stop.";
-
-/// Starts an agent with the task's brief and the person's own words.
-pub fn start_with(store: &Store, snap: &Snapshot, m: &Fresh) -> anyhow::Result<String> {
-    let all = be9_adapters::adapters();
-    let Some(a) = all.iter().find(|a| a.present()) else { anyhow::bail!("No agent tool is installed here.") };
-    let (title, brief) = match &m.task {
-        Some(id) => {
-            let title = snap.task(id).map(|t| format!("{id} {}", t.task.title)).unwrap_or_default();
-            (title, format!("{}\nFrom the person, just now: {}\n", snap.brief(id).unwrap_or_default(), m.text))
-        }
-        None => ("Plan".to_string(), format!("What the person wants built: {}\n\n{PLAN_FIRST}\n", m.text)),
-    };
-    a.start(&store.root, &title, &brief)?;
-    if let Some(id) = &m.task {
-        store.append("you", Event::Status { task: id.clone(), status: Status::Doing })?;
-    }
-    Ok(format!("Started {}.", a.name()))
-}
-
 /// The system asks apps to keep still.
 pub fn prefers_still() -> bool {
     cfg!(target_os = "macos")

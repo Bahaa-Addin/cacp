@@ -77,7 +77,7 @@ impl Be9 {
         // Room for the three window buttons.
         let left = if cfg!(target_os = "macos") { 88. } else { PAD };
         let name = if self.snap.project.name.is_empty() { "Be9".to_string() } else { self.snap.project.name.clone() };
-        let n = self.snap.attention.len();
+        let n = self.items().len();
         div()
             .absolute()
             .top_0()
@@ -222,7 +222,7 @@ impl Be9 {
             .items_center()
             .gap_x(px(10.))
             .gap_y(px(4.))
-            .child(words(15., Role::Ink).child(t.standing_text.clone()))
+            .child(words(15., Role::Ink).max_w_full().child(t.standing_text.clone()))
             .child(div().flex().items_center().gap(px(4.)).children((0..pips).map(|i| {
                 let d = div().size(px(8.)).rounded_full();
                 let d = if i < t.rounds { d.bg(color(Role::Straw)) } else { d.border_1().border_color(color(Role::Straw)) };
@@ -347,19 +347,19 @@ impl Be9 {
                             })),
                     )
                 })
-                .child(display(20.).line_clamp(3).child(t.task.title.clone()))
+                .child(display(20.).text_ellipsis().line_clamp(3).child(t.task.title.clone()))
                 .child(words(13., Role::Dim).mt(px(4.)).child(self.facts(t)))
                 .child(self.standing_line(t).mt(px(12.)))
                 .children(self.who(t).map(|w| words(13., Role::Dim).mt(px(4.)).child(w)))
-                .when(!t.task.goal.is_empty() && !short, |d| d.child(words(15., Role::Mist).mt(px(12.)).line_clamp(3).child(t.task.goal.clone())))
-                .when(t.task.goal.is_empty() || short, |d| d.children(job.map(|j| words(15., Role::Mist).mt(px(12.)).line_clamp(2).child(j))))
+                .when(!t.task.goal.is_empty() && !short, |d| d.child(words(15., Role::Mist).mt(px(12.)).text_ellipsis().line_clamp(3).child(t.task.goal.clone())))
+                .when(t.task.goal.is_empty() || short, |d| d.children(job.map(|j| words(15., Role::Mist).mt(px(12.)).text_ellipsis().line_clamp(2).child(j))))
                 .when(!t.task.needs.is_empty() || !t.blocked_by.is_empty() || self.snap.decisions.iter().any(|d| !d.answered && d.decision.holds.contains(&t.task.id)), |d| {
                     d.child(heading("Needs")).child(self.needs(t, 3, cx))
                 })
                 .when(!t.unlocks.is_empty(), |d| d.child(heading("Unlocks")).children(self.task_rows("unlocks", &t.unlocks, 3, cx)))
                 .child(heading("Known gaps"))
                 .when(t.gaps.is_empty(), |d| d.child(words(15., Role::Mist).child("None yet")))
-                .children(t.gaps.iter().take(3).map(|g| words(15., Role::Ink).line_clamp(2).child(g.clone())))
+                .children(t.gaps.iter().take(3).map(|g| words(15., Role::Ink).text_ellipsis().line_clamp(2).child(g.clone())))
                 .when(round.is_none(), |d| d.when_some(last, |d, r| d.child(heading("Last round")).child(self.verdict(r, 15.)))),
         )
         .child(
@@ -762,7 +762,7 @@ impl Render for Be9 {
                 at.x += shift;
             }
         }
-        let count = self.snap.attention.len();
+        let count = self.items().len();
         let pop = self.count_rose.filter(|_| !self.still).map_or(1., |c| 1. + 0.25 * ((since(c, now) / 0.4).clamp(0., 1.) * std::f32::consts::PI).sin());
         let flying = self.message.as_ref().and_then(|(start, id)| {
             let t = 1. - (1. - (since(*start, now) / 0.4).clamp(0., 1.)).powi(3);

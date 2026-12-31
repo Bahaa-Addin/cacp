@@ -36,7 +36,7 @@ pub fn draw(p: &mut Pane) {
 
         // Rounds and the person's messages, on one line of time.
         let mut marks: Vec<(i64, Option<&Judged>)> = lane.rounds.iter().map(|r| (r.round.ended, Some(*r))).collect();
-        marks.extend(app.told.iter().filter(|m| m.0 == lane.session).map(|m| (m.1, None)));
+        marks.extend(snap.told.iter().filter(|m| m.session == lane.session).map(|m| (m.at, None)));
         marks.sort_by_key(|m| m.0);
         let here = marks.iter().position(|m| m.1.is_some_and(|r| cursor.is_some_and(|c| c.round.id == r.round.id)));
         // The newest rounds, unless the cursor is further back.

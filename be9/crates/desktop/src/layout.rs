@@ -214,15 +214,8 @@ impl Layout {
 
 pub type Measure<'a> = &'a dyn Fn(&str, f32, bool) -> f32;
 
-#[derive(Debug, Clone, PartialEq)]
-pub struct Told {
-    pub at: i64,
-    pub session: String,
-}
-
 pub struct Scene<'a> {
     pub snap: &'a Snapshot,
-    pub told: &'a [Told],
     pub view: View,
     pub selected: Option<&'a str>,
     /// The phase shown wide in Course.
@@ -480,12 +473,6 @@ fn course(sc: &Scene, f: &Frame, out: &mut Layout) {
     let (snap, fl, s) = (sc.snap, f.field, f.s);
     let n = snap.phases.len().max(1);
     let open = sc.phase.min(n - 1);
-    let line_y = fl.y + fl.h * 0.25;
-    let lanes = [
-        (Weight::Core, "core", fl.y, fl.h * 0.5),
-        (Weight::Support, "support", fl.y + fl.h * 0.5, fl.h * 0.3),
-        (Weight::Polish, "polish", fl.y + fl.h * 0.8, fl.h * 0.2),
-    ];
 
     // Columns: every phase, or far ones merged when there are many.
     let mut cols: Vec<(usize, usize)> = vec![];
@@ -515,6 +502,34 @@ fn course(sc: &Scene, f: &Frame, out: &mut Layout) {
     let (_, ox, ow) = *spans.iter().find(|c| c.0 == (open, open)).unwrap_or(&spans[0]);
     let gate_x = ox + ow - 10.;
 
+    // Work that is moving stands in a stack, one under the other, with room for a title beside each.
+    let sub = (ow - 16.) / 5.;
+    let held = |w: Weight, i: usize| snap.tasks.iter().filter(|t| t.task.weight == w && phase_of(snap, t) == open && column(t.standing) == i).count();
+    let air = 34. * s;
+    let per_row = (((sub - 6.) / air) as usize).max(1);
+    let stacked = |w: Weight, i: usize| (1..4).contains(&i) && held(w, i) <= if w == Weight::Core { 9 } else { 3 };
+    let rows = |w: Weight| (0..5).map(|i| if stacked(w, i) { held(w, i) } else { held(w, i).div_ceil(per_row) }).max().unwrap_or(0).max(1);
+    // Few tasks: each dot gets more air and more body.
+    let sparse = rows(Weight::Core) <= 9 && rows(Weight::Support) <= 3 && rows(Weight::Polish) <= 3;
+    let (pitch, body) = if sparse { (air, 1.25) } else { (22. * s, 1.) };
+
+    // The side lanes take what they need, up to their share. The core lane gets the rest, its line in the middle.
+    let most = |w: Weight| {
+        let small = snap.phases.iter().enumerate().filter(|(i, _)| *i != open).map(|(i, _)| {
+            snap.tasks.iter().filter(|t| t.task.weight == w && phase_of(snap, t) == i).count().div_ceil((((side - 8.) / (10. * s.clamp(0.9, 1.3))) as usize).max(1)) as f32 * 10. * s.clamp(0.9, 1.3)
+        });
+        (rows(w) as f32 * pitch).max(small.fold(0., f32::max)) + 34.
+    };
+    let support = most(Weight::Support).min(fl.h * 0.3);
+    let polish = most(Weight::Polish).min(fl.h * 0.2);
+    let core = fl.h - support - polish;
+    let line_y = fl.y + core / 2.;
+    let lanes = [
+        (Weight::Core, "core", fl.y, core),
+        (Weight::Support, "support", fl.y + core, support),
+        (Weight::Polish, "polish", fl.y + core + support, polish),
+    ];
+
     // Ground: lanes, line, gate.
     for (i, (_, name, y, _)) in lanes.iter().enumerate() {
         if i > 0 {
@@ -525,7 +540,7 @@ fn course(sc: &Scene, f: &Frame, out: &mut Layout) {
     let shippable = snap.phases.get(open).is_some_and(|x| x.core_total > 0 && x.core_done == x.core_total);
     out.draw(Shape::Line(p(fl.x, line_y), p(gate_x - 10., line_y)), Role::Straw, 0.4, 2.);
     out.draw(chevron(p(gate_x - 2., line_y), 10. * s.max(1.), 0.), Role::Straw, if shippable { 1. } else { 0.6 }, 0.);
-    out.draw(Shape::Line(p(gate_x, fl.y), p(gate_x, fl.y + fl.h * 0.5)), Role::Straw, if shippable { 1. } else { 0.6 }, 2.);
+    out.draw(Shape::Line(p(gate_x, fl.y), p(gate_x, fl.y + core)), Role::Straw, if shippable { 1. } else { 0.6 }, 2.);
 
     // The headline and what the phase promises.
     if snap.tasks.is_empty() {
@@ -540,7 +555,6 @@ fn course(sc: &Scene, f: &Frame, out: &mut Layout) {
         out.text(p(fl.x, 121.), Align::Left, fit(&ph.phase.promise, 15., false, fl.w, sc.measure), 15., Role::Mist);
     }
 
-    let sub = (ow - 16.) / 5.;
     for (i, name) in ["waiting", "ready", "doing", "review", "done"].iter().enumerate() {
         out.text(p(ox + 12. + i as f32 * sub, 145.), Align::Left, *name, 13., Role::Dim);
     }
@@ -561,19 +575,11 @@ fn course(sc: &Scene, f: &Frame, out: &mut Layout) {
 
     // The dots.
     let on_chain: HashMap<&str, usize> = snap.critical.iter().enumerate().map(|(i, t)| (t.as_str(), i)).collect();
-    // With few tasks the open phase gives each dot more air and more body.
-    let fullest = |w: Weight, places: usize| {
-        (0..5).all(|i| snap.tasks.iter().filter(|t| t.task.weight == w && phase_of(snap, t) == open && column(t.standing) == i).count() <= places)
-    };
-    let air = 34. * s;
-    let per_row = ((sub - 6.) / air) as usize;
-    let sparse = fullest(Weight::Core, per_row * 3) && fullest(Weight::Support, per_row * 2) && fullest(Weight::Polish, per_row);
-    let (pitch, body) = if sparse { (air, 1.25) } else { (22. * s, 1.) };
-    let place = |cell: Rect, core: bool, list: &[&TaskView], small: bool, out: &mut Layout| {
+    let place = |cell: Rect, core: bool, list: &[&TaskView], small: bool, stack: bool, out: &mut Layout| {
         let roomy = !small;
         let k = s.clamp(0.9, 1.3);
-        let slots = |pitch: f32| -> Vec<P> {
-            let cols = ((cell.w / pitch) as usize).max(1);
+        let slots = |pitch: f32, stack: bool| -> Vec<P> {
+            let cols = if stack { 1 } else { ((cell.w / pitch) as usize).max(1) };
             let xs = |c: usize| cell.x + pitch / 2. + c as f32 * pitch;
             let mut v = vec![];
             if core {
@@ -593,9 +599,12 @@ fn course(sc: &Scene, f: &Frame, out: &mut Layout) {
             }
             v
         };
-        let (mut at, mut cap, mut ring) = if roomy { (slots(pitch), f32::MAX, 4. * s.min(1.1)) } else { (slots(10. * k), 3. * k, 2.) };
+        let (mut at, mut cap, mut ring) = if roomy { (slots(pitch, stack), f32::MAX, 4. * s.min(1.1)) } else { (slots(10. * k, false), 3. * k, 2.) };
+        if stack && list.len() > at.len() {
+            at = slots(pitch, false);
+        }
         if roomy && list.len() > at.len() {
-            (at, cap, ring) = (slots(14. * s), 5. * s, 2.);
+            (at, cap, ring) = (slots(14. * s, false), 5. * s, 2.);
         }
         // The last place says how many did not fit.
         let room = if list.len() > at.len() { at.len().saturating_sub(if roomy { 3 } else { 0 }) } else { list.len() };
@@ -612,7 +621,7 @@ fn course(sc: &Scene, f: &Frame, out: &mut Layout) {
         }
     };
     for (weight, _, ly, lh) in lanes {
-        let core = weight == Weight::Core;
+        let is_core = weight == Weight::Core;
         let head = 24.;
         for ((a, b), x, w) in &spans {
             let mut mine: Vec<&TaskView> = snap
@@ -620,10 +629,11 @@ fn course(sc: &Scene, f: &Frame, out: &mut Layout) {
                 .iter()
                 .filter(|t| t.task.weight == weight && (*a..=*b).contains(&phase_of(snap, t)))
                 .collect();
-            mine.sort_by_key(|t| (standing_rank(t.standing), on_chain.get(t.task.id.as_str()).copied().unwrap_or(usize::MAX)));
-            let cell = |x: f32, w: f32| if core { Rect::new(x, ly + 26., w, lh - 52.) } else { Rect::new(x, ly + head, w, lh - head - 2.) };
+            // What needs the person sits closest to the line.
+            mine.sort_by_key(|t| (standing_rank(t.standing), !t.needs_you, on_chain.get(t.task.id.as_str()).copied().unwrap_or(usize::MAX)));
+            let cell = |x: f32, w: f32| if is_core { Rect::new(x, ly + 26., w, lh - 52.) } else { Rect::new(x, ly + head, w, lh - head - 2.) };
             if (*a, *b) != (open, open) {
-                place(cell(*x, *w - 8.), core, &mine, true, out);
+                place(cell(*x, *w - 8.), is_core, &mine, true, false, out);
                 continue;
             }
             for i in 0..5 {
@@ -634,11 +644,97 @@ fn course(sc: &Scene, f: &Frame, out: &mut Layout) {
                     })
                     .copied()
                     .collect();
-                place(cell(ox + 8. + i as f32 * sub, sub - 6.), core, &list, false, out);
+                place(cell(ox + 8. + i as f32 * sub, sub - 6.), is_core, &list, false, stacked(weight, i), out);
             }
         }
     }
-    title_selected(sc, out, fl);
+    course_titles(sc, out, fl, open, [p(gate_x, fl.y), p(gate_x, fl.y + core)], &[fl.y + core, fl.y + core + support]);
+}
+
+/// Titles in Course, most telling first: the selected dot, then what needs the person, what is being worked on,
+/// what is in review, what is ready. One that would touch anything is left out. A crowded phase goes quiet by itself.
+fn course_titles(sc: &Scene, out: &mut Layout, fl: Rect, open: usize, gate: [P; 2], dividers: &[f32]) {
+    let m = sc.measure;
+    let mut taken: Vec<(String, Rect)> = vec![];
+    for d in out.dots.iter().filter(|d| d.shown) {
+        let ringed = sc.selected == Some(&d.id) || sc.snap.task(&d.id).is_some_and(|t| t.needs_you);
+        let r = d.r + if ringed { d.ring + 1. } else { 1. };
+        taken.push((d.id.clone(), Rect::new(d.at.x - r, d.at.y - r, 2. * r, 2. * r)));
+    }
+    let mut walls: Vec<Rect> = out.texts.iter().map(|t| text_rect(t.at, t.align, m(&t.text, t.size, t.bold), t.size * 1.2)).collect();
+    walls.push(Rect::new(gate[0].x - 14., gate[0].y, 18., gate[1].y - gate[0].y));
+    walls.extend(dividers.iter().map(|y| Rect::new(fl.x, y - 1., fl.w, 2.)));
+
+    let mut list: Vec<(u8, &TaskView)> = sc
+        .snap
+        .tasks
+        .iter()
+        .filter_map(|t| {
+            let mine = phase_of(sc.snap, t) == open;
+            let rank = match t.standing {
+                _ if sc.selected == Some(&t.task.id) => 0,
+                _ if t.needs_you => 1,
+                Standing::Doing if mine => 2,
+                Standing::Review if mine => 3,
+                Standing::Ready if mine => 4,
+                _ => return None,
+            };
+            Some((rank, t))
+        })
+        .collect();
+    list.sort_by_key(|x| x.0);
+    for (rank, t) in list {
+        let Some(d) = out.dots.iter().find(|d| d.id == t.task.id && d.shown).cloned() else { continue };
+        let picked = rank == 0;
+        let (size, role) = if picked { (15., Role::Ink) } else { (13., Role::Mist) };
+        let reach = d.r + if picked || t.needs_you { d.ring + 1. } else { 0. } + if picked && t.needs_you { 3.5 } else { 0. };
+        let spot = [32, 22, 16].into_iter().skip(!picked as usize).find_map(|chars| {
+            let text = clip(&t.task.title, chars);
+            let w = m(&text, size, picked);
+            let cx = at_least(d.at.x, fl.x + w / 2., fl.right() - w / 2.);
+            // Words above and below line up with the dot's left side where they can.
+            let side = |x: f32| at_least(x, fl.x, fl.right() - w) + w / 2.;
+            let lift = reach + 5. + size * 0.6;
+            let spots = [
+                (p(d.at.x + reach + 7., d.at.y), Align::Left),
+                (p(cx, d.at.y - lift), Align::Center),
+                (p(cx, d.at.y + lift), Align::Center),
+                (p(d.at.x - reach - 7., d.at.y), Align::Right),
+                (p(side(d.at.x - d.r), d.at.y - lift), Align::Center),
+                (p(side(d.at.x - d.r), d.at.y + lift), Align::Center),
+                (p(side(d.at.x + d.r - w), d.at.y - lift), Align::Center),
+                (p(side(d.at.x + d.r - w), d.at.y + lift), Align::Center),
+            ];
+            // The selected dot may sit in a crowd. Its title then stands clear of it, right above or below.
+            let far = (1..40).filter(|_| picked).flat_map(|k| {
+                let y = lift + k as f32 * 10.;
+                [(p(cx, d.at.y - y), Align::Center), (p(cx, d.at.y + y), Align::Center)]
+            });
+            let (at, align) = spots.into_iter().chain(far).find(|(q, a)| {
+                let r = text_rect(*q, *a, w, size * 1.25);
+                let r = Rect::new(r.x - 3., r.y, r.w + 6., r.h);
+                let inside = r.x >= fl.x - 4. && r.right() <= fl.right() + 4. && r.y >= fl.y && r.bottom() <= fl.bottom() + 8.;
+                inside && taken.iter().all(|(id, b)| *id == t.task.id || r.overlap(b) == 0.) && walls.iter().all(|b| r.overlap(b) == 0.)
+            })?;
+            Some((at, align, text, w))
+        });
+        if let Some((at, align, text, w)) = spot {
+            walls.push(text_rect(at, align, w, size * 1.25));
+            out.texts.push(Text { at, align, text, size, bold: picked, display: false, role, patch: true });
+        }
+    }
+}
+
+fn at_least(x: f32, lo: f32, hi: f32) -> f32 {
+    x.min(hi).max(lo)
+}
+
+fn clip(text: &str, chars: usize) -> String {
+    if text.chars().count() <= chars {
+        return text.into();
+    }
+    let cut: String = text.chars().take(chars - 1).collect();
+    format!("{}…", cut.trim_end())
 }
 
 /// The sub-column of the open phase a task stands in.
@@ -717,6 +813,15 @@ enum Node<'a> {
     Ask(&'a DecisionView),
 }
 
+impl<'a> Node<'a> {
+    fn id(&self) -> &'a str {
+        match self {
+            Node::Task(t) => &t.task.id,
+            Node::Ask(d) => &d.decision.id,
+        }
+    }
+}
+
 fn chain<'a>(sc: &Scene<'a>, f: &Frame, out: &mut Layout) {
     let (snap, fl, s) = (sc.snap, f.field, f.s);
     let Some(me) = sc.selected.and_then(|id| snap.task(id)) else {
@@ -751,11 +856,15 @@ fn chain<'a>(sc: &Scene<'a>, f: &Frame, out: &mut Layout) {
     // Columns. On a narrow field the outer two keep their dots and lose their titles.
     let tight = fl.w < 720.;
     let share = if tight { [0.05, 0.31, 0.3, 0.27, 0.07] } else { [0.18, 0.205, 0.24, 0.195, 0.18] };
+    // A column with nothing in it lends most of its width to the others.
+    let full = [!near[0].is_empty(), !near[1].is_empty() || !holding.is_empty(), true, !near[2].is_empty(), !near[3].is_empty()];
+    let share: Vec<f32> = share.iter().zip(full).map(|(w, full)| if full { *w } else { w * 0.35 }).collect();
+    let all: f32 = share.iter().sum();
     let mut x = fl.x + 8.;
     let cols: Vec<(f32, f32)> = share
         .iter()
         .map(|w| {
-            let w = w * (fl.w - 8.);
+            let w = w / all * (fl.w - 8.);
             x += w;
             (x - w, w)
         })
@@ -768,6 +877,8 @@ fn chain<'a>(sc: &Scene<'a>, f: &Frame, out: &mut Layout) {
     let rows = (((bottom - top) / pitch) as usize).clamp(1, 12);
 
     let mut start: HashMap<&'a str, (P, f32)> = HashMap::new(); // left edge, right edge of its title
+    // Links run straight past every title in their column before they turn.
+    let mut turn: HashMap<&'a str, f32> = HashMap::new();
     let mut put = |col: usize, list: Vec<Node<'a>>, out: &mut Layout| {
         let shown = if list.len() > rows { rows - 1 } else { list.len() };
         let lines = shown + (list.len() > shown) as usize;
@@ -782,7 +893,7 @@ fn chain<'a>(sc: &Scene<'a>, f: &Frame, out: &mut Layout) {
             let big = col == 2;
             let size = if big { 15. } else { 13. };
             let tx = at.x + 9. * s + if big { 12. } else { 8. };
-            let label = if tight && (col == 0 || col == 4) { vec![] } else { wrap(text, size, big, cx + w - tx - 26., if pitch >= 44. { 2 } else { 1 }, sc.measure) };
+            let label = if tight && (col == 0 || col == 4) { vec![] } else { wrap(text, size, big, cx + w - tx - 26., (pitch / 20.).clamp(1., 3.) as usize, sc.measure) };
             let wide = label.iter().map(|l| (sc.measure)(l, size, big)).fold(0., f32::max);
             let end = if label.is_empty() { at.x + r + 6. } else { tx + wide + 8. };
             let line = |i: usize| at.y + (i as f32 - (label.len() as f32 - 1.) / 2.) * size * 1.25;
@@ -804,6 +915,8 @@ fn chain<'a>(sc: &Scene<'a>, f: &Frame, out: &mut Layout) {
             }
             start.insert(id, (p(at.x - r - 5., at.y), end));
         }
+        let edge = list.iter().take(shown).filter_map(|n| start.get(n.id())).map(|s| s.1).fold(0., f32::max);
+        turn.extend(list.iter().take(shown).map(|n| (n.id(), edge)));
         if lines > shown {
             out.text(p(cols[col].0, y0 + shown as f32 * pitch), Align::Left, format!("+{} more", list.len() - shown), 13., Role::Dim);
         }
@@ -829,17 +942,19 @@ fn chain<'a>(sc: &Scene<'a>, f: &Frame, out: &mut Layout) {
             if from.x + 60. > to.x {
                 continue;
             }
-            let a = p(end, from.y);
+            let a = p(turn[n.as_str()], from.y);
+            let lead = Shape::Line(p(end, from.y), a);
             let done = snap.task(n).is_some_and(|x| x.standing == Standing::Done);
             let on = critical.contains(&(n.as_str(), t.task.id.as_str()));
             if on {
                 chain_links.insert(snap.task(n).map_or("", |x| x.task.id.as_str()), (a, to));
             }
-            links.push(match (on, done) {
-                (true, _) => Draw { shape: Shape::Curve(a, to), role: Role::Straw, alpha: 1., width: 1.5, dash: false },
-                (_, true) => Draw { shape: Shape::Curve(a, to), role: Role::Settled, alpha: 0.8, width: 1.5, dash: false },
-                _ => Draw { shape: Shape::Curve(a, to), role: Role::Mist, alpha: 0.8, width: 1.5, dash: true },
-            });
+            let (role, alpha, dash) = match (on, done) {
+                (true, _) => (Role::Straw, 1., false),
+                (_, true) => (Role::Settled, 0.8, false),
+                _ => (Role::Mist, 0.8, true),
+            };
+            links.extend([lead, Shape::Curve(a, to)].map(|shape| Draw { shape, role, alpha, width: 1.5, dash }));
         }
     }
     links.sort_by_key(|l| l.role == Role::Straw);
@@ -849,7 +964,9 @@ fn chain<'a>(sc: &Scene<'a>, f: &Frame, out: &mut Layout) {
     if let Some((to, _)) = start.get(me.task.id.as_str()).copied() {
         for d in &holding {
             if let Some((from, end)) = start.get(d.decision.id.as_str()) {
-                out.dashed(Shape::Curve(p(*end, from.y), to), Role::Person);
+                let a = p(turn[d.decision.id.as_str()], from.y);
+                out.dashed(Shape::Line(p(*end, from.y), a), Role::Person);
+                out.dashed(Shape::Curve(a, to), Role::Person);
             }
         }
     }
@@ -921,7 +1038,12 @@ fn map(sc: &Scene, f: &Frame, out: &mut Layout) {
         }
     }
     let slot_w = fl.w / cols.len() as f32;
-    let words = 44.;
+    let names: HashMap<&str, Vec<String>> = snap
+        .modules
+        .iter()
+        .map(|m| (m.module.id.as_str(), wrap(&m.module.name, 15., m.module.id == picked, slot_w - 12., 2, sc.measure)))
+        .collect();
+    let words = if names.values().any(|n| n.len() > 1) { 62. } else { 44. };
     let mut pods: HashMap<&str, (P, f32)> = HashMap::new();
     for (c, (list, stagger)) in cols.iter().enumerate() {
         let slot_h = (floor - fl.y) / (list.len() as f32 + if *stagger { 0.5 } else { 0. });
@@ -966,9 +1088,11 @@ fn map(sc: &Scene, f: &Frame, out: &mut Layout) {
             out.draw(Shape::Circle(c, r), if mine { Role::Mist } else { Role::Line }, 1., 1.5);
         }
         let ny = c.y + r + 15.;
-        let w = slot_w - 8.;
-        let name = fit(&m.module.name, 15., mine, w, sc.measure);
-        out.texts.push(Text { at: p(c.x, ny), align: Align::Center, text: name, size: 15., bold: mine, display: false, role: Role::Ink, patch: true });
+        for (i, l) in names[m.module.id.as_str()].iter().enumerate() {
+            let at = p(c.x, ny + i as f32 * 18.);
+            out.texts.push(Text { at, align: Align::Center, text: l.clone(), size: 15., bold: mine, display: false, role: Role::Ink, patch: true });
+        }
+        let ny = ny + (names[m.module.id.as_str()].len() as f32 - 1.) * 18.;
         if mine && !m.module.job.is_empty() {
             let (jw, x) = (fl.w.min(340.), c.x);
             let job = fit(&m.module.job, 13., false, jw, sc.measure);
@@ -1127,7 +1251,7 @@ fn rounds(sc: &Scene, f: &Frame, out: &mut Layout) {
             }
             out.hits.push((Rect::new(q.x - 10., q.y - 11., 20., 22.), Target::Round(i)));
         }
-        for t in sc.told.iter().filter(|t| t.session == lane.session) {
+        for t in snap.told.iter().filter(|t| t.session == lane.session) {
             let after = snap.rounds.iter().take_while(|r| r.round.ended <= t.at).count();
             if after >= start && after <= end && end > 0 {
                 let x = (rx - 12. - (end as f32 - 0.5 - after as f32) * 20.).clamp(lx, rx);
@@ -1437,7 +1561,6 @@ mod tests {
                     for (i, t) in snap.tasks.iter().enumerate().step_by(7) {
                         let sc = Scene {
                             snap: &snap,
-                            told: &[],
                             view,
                             selected: Some(&t.task.id),
                             phase: if i % 2 == 0 { open } else { i % snap.phases.len() },
@@ -1494,6 +1617,43 @@ mod tests {
         each(|_, l, f, picked, view| {
             assert!(l.dot(picked).is_some_and(|d| d.shown), "{view:?} {}x{}: {picked} is hidden", f.w, f.h);
         });
+    }
+
+    #[test]
+    fn course_titles_touch_nothing() {
+        each(|snap, l, f, picked, view| {
+            if view != View::Course {
+                return;
+            }
+            let titles: Vec<Rect> =
+                l.texts.iter().filter(|t| t.patch).map(|t| text_rect(t.at, t.align, measure(&t.text, t.size, t.bold), t.size)).collect();
+            for (i, a) in titles.iter().enumerate() {
+                assert!(titles[i + 1..].iter().all(|b| a.overlap(b) == 0.), "{}x{} {picked}: two titles touch", f.w, f.h);
+                for d in l.dots.iter().filter(|d| d.shown) {
+                    let dot = Rect::new(d.at.x - d.r, d.at.y - d.r, 2. * d.r, 2. * d.r);
+                    assert!(a.overlap(&dot) == 0., "{}x{} {picked}: a title covers {}", f.w, f.h, d.id);
+                }
+            }
+            if snap.tasks.len() < 200 {
+                assert!(l.texts.iter().any(|t| t.patch && t.bold), "{}x{}: {picked} has no title", f.w, f.h);
+            }
+        });
+        let snap = sample::snapshot(NOW);
+        let sc = Scene {
+            snap: &snap,
+            view: View::Course,
+            selected: snap.default_task(),
+            phase: 1,
+            page: 0,
+            round: None,
+            items: &[],
+            item: 0,
+            focus: None,
+            broken: false,
+            measure: &measure,
+        };
+        let most = layout(&sc, &Frame::new(1280., 800.)).texts.iter().filter(|t| t.patch).count();
+        assert!(most >= 5, "a small plan should explain itself, only {most} titles");
     }
 
     #[test]

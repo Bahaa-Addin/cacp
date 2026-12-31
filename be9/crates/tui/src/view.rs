@@ -147,8 +147,9 @@ fn tell_prefix(app: &App) -> Option<(String, bool)> {
         Target::Every { .. } => ("To every agent: ".into(), true),
         Target::Start(id) => {
             let title = snap.task(id).map_or(id.as_str(), |t| &t.task.title);
-            (format!("Nobody is on {title} yet. Press enter to start an agent on it."), false)
+            (format!("Start an agent on {title}: "), true)
         }
+        Target::Plan => ("Start an agent on this: ".into(), true),
         Target::Nobody(why) => (why.clone(), false),
     })
 }
@@ -205,7 +206,7 @@ fn bottom_bar(p: &mut Pane, wide: bool, focus: bool) {
                     p.put(1, 0, &prefix, t.mist);
                 }
                 p.cell(1 + cursor.0, cursor.1, |c| c.set_style(ratatui::style::Style::new().fg(t.on_fill).bg(t.straw)));
-                if tell.input.text.is_empty() {
+                if tell.offers_ready() {
                     above = tell.ready.iter().enumerate().map(|(i, r)| (r.clone(), tell.pick == Some(i))).collect();
                 }
             }
@@ -213,8 +214,11 @@ fn bottom_bar(p: &mut Pane, wide: bool, focus: bool) {
             if !above.is_empty() {
                 hint.push("up for a ready line");
             }
-            if writes {
-                hint.push("enter send");
+            match tell.targets[tell.at] {
+                Target::Nobody(_) => {}
+                Target::Start(_) => hint.push("enter start, words are optional"),
+                Target::Plan => hint.push("say what you want built   enter start"),
+                _ => hint.push("enter send"),
             }
             if tell.targets.len() > 1 {
                 hint.push("tab someone else");

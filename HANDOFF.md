@@ -46,3 +46,10 @@ The repo now boots as a runnable three-app monorepo with shared packages, SQL mi
 2. Start Docker, then run `pnpm infra:up` and `pnpm db:migrate`
 3. Run `pnpm dev` and open `http://localhost:3000`
 4. Trigger a demo run and confirm the worker health endpoint plus dashboard state update
+
+---
+
+# Be9 handoff (2026-12-31)
+- Works: core rules, importer, CLI, terminal view and desktop app. Run `cargo test` in `be9/`, and `cargo test -p be9-desktop` for the app.
+- Not proven yet: telling or starting a real Claude Code, Codex, T3 Code or Orca session; Codex, T3 Code and Orca reading was written from their source and docs, not from live data.
+- Next: run it against real sessions, fix what the formats show, then package a signed macOS app.

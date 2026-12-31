@@ -2,6 +2,7 @@
 
 ## Unreleased
 ### Added
+- Be9 (`be9/`): plan, log and fixed judging rules; adapters for Claude Code, Codex, T3 Code and Orca; CLI, terminal view and GPUI desktop app
 - Initial CACP beta architecture package
 - Coding-agent operating system starter files
 - Repo-ready folder structure

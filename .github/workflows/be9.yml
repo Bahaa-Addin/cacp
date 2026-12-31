@@ -1,0 +1,26 @@
+name: be9
+on:
+  push:
+    paths: ["be9/**", ".github/workflows/be9.yml"]
+permissions:
+  contents: read
+jobs:
+  test:
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - os: ubuntu-latest
+            packages: ""
+          - os: macos-latest
+            packages: "--workspace"
+    runs-on: ${{ matrix.os }}
+    defaults:
+      run:
+        working-directory: be9
+    steps:
+      - uses: actions/checkout@v4
+      - run: rustup toolchain install stable --profile minimal -c clippy && rustup default stable
+      - run: cargo test ${{ matrix.packages }}
+      - run: cargo clippy ${{ matrix.packages }} -- -D warnings
+      - run: cargo run -q -p be9 -- status --sample

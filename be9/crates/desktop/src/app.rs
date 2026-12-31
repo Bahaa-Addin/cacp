@@ -2,9 +2,9 @@
 
 use crate::{
     Minimize, CloseWindow, Options,
-    data::{self, Fresh, Loaded, Watcher},
+    data::{self, Loaded, Watcher},
     input::TextInput,
-    layout::{self, Focus, Frame, Layout, P, Rect, Role, Scene, Target, Told, View, p},
+    layout::{self, Focus, Frame, Layout, P, Rect, Role, Scene, Target, View, p},
     paint,
 };
 use be9_core::*;
@@ -50,8 +50,9 @@ pub struct Hold {
     pub text: String,
     pub since: Instant,
     acts: Vec<Act>,
-    fresh: Option<Fresh>,
     entries: Vec<Entry>,
+    /// The queue item it came from. It steps aside while this is held.
+    item: Option<String>,
     /// The question to go back to.
     asked: Option<String>,
 }
@@ -103,7 +104,6 @@ pub struct Be9 {
     pub snap: Snapshot,
     /// The plan on disk could not be read.
     broken: bool,
-    told: Vec<Told>,
     print: String,
 
     pub view: View,
@@ -178,7 +178,6 @@ impl Be9 {
             broken: false,
             sent: vec![],
             sent_ids: 0,
-            told: vec![],
             print: String::new(),
             view: View::Course,
             selected: None,
@@ -247,10 +246,7 @@ impl Be9 {
         cx.on_app_quit(|this, _| {
             // What was pressed and not undone still happens.
             if let (Some(h), Some(store)) = (this.hold.take(), &this.store) {
-                let _ = match &h.fresh {
-                    Some(m) => data::start_with(store, &this.snap, m),
-                    None => be9_adapters::perform(store, &this.snap, &h.acts, None),
-                };
+                let _ = be9_adapters::perform(store, &this.snap, &h.acts, None);
             }
             async {}
         })
@@ -340,10 +336,6 @@ impl Be9 {
         let first = self.print.is_empty();
         self.print = print;
         let old = std::mem::replace(&mut self.snap, snap);
-        self.told = log
-            .iter()
-            .filter_map(|e| if let Event::Told { session, .. } = &e.event { Some(Told { at: e.at, session: session.clone() }) } else { None })
-            .collect();
         if !first {
             let known: HashSet<&str> = old.rounds.iter().map(|r| r.round.id.as_str()).collect();
             let fresh: Vec<_> = self.snap.rounds.iter().filter(|r| !known.contains(r.round.id.as_str())).collect();
@@ -377,7 +369,8 @@ impl Be9 {
 
     /// The queue as the person sees it: skipped items go last.
     pub fn items(&self) -> Vec<&Attention> {
-        let (later, now): (Vec<_>, Vec<_>) = self.snap.attention.iter().partition(|a| self.skipped.contains(&a.id));
+        let held = self.hold.as_ref().and_then(|h| h.item.as_ref());
+        let (later, now): (Vec<_>, Vec<_>) = self.snap.attention.iter().filter(|a| Some(&a.id) != held).partition(|a| self.skipped.contains(&a.id));
         now.into_iter().chain(later).collect()
     }
 
@@ -431,7 +424,6 @@ impl Be9 {
         let new = layout::layout(
             &Scene {
                 snap: &self.snap,
-                told: &self.told,
                 view,
                 selected: self.selected.as_deref(),
                 phase: self.phase_ix(),
@@ -736,17 +728,17 @@ impl Be9 {
     }
 
     pub fn press(&mut self, i: usize, window: &mut Window, cx: &mut Context<Self>) {
-        let Some(a) = self.items().get(self.item_ix()).and_then(|a| a.actions.get(i)).cloned() else { return };
+        let Some((a_id, a)) = self.items().get(self.item_ix()).and_then(|a| Some((a.id.clone(), a.actions.get(i)?.clone()))) else { return };
         if let Some(Act::Focus { decision }) = a.acts.iter().find(|a| matches!(a, Act::Focus { .. })) {
             return self.ask(Some(&decision.clone()), window, cx);
         }
         if let Some(Act::Compose { session }) = a.acts.iter().find(|a| matches!(a, Act::Compose { .. })) {
             return self.tell(Some(&session.clone()), window, cx);
         }
-        self.start_hold(a.acts, None, None, cx);
+        self.start_hold(a.acts, None, Some(a_id), cx);
     }
 
-    fn start_hold(&mut self, acts: Vec<Act>, fresh: Option<Fresh>, asked: Option<String>, cx: &mut Context<Self>) {
+    fn start_hold(&mut self, acts: Vec<Act>, asked: Option<String>, item: Option<String>, cx: &mut Context<Self>) {
         // One thing is held at a time. The one before it has had its chance.
         self.commit(cx);
         let at = now();
@@ -759,24 +751,21 @@ impl Be9 {
                     let s = self.snap.session(session);
                     put(Event::Told { tool: s.map(|s| s.tool.clone()).unwrap_or_default(), session: session.clone(), task: s.and_then(|s| s.task.clone()) });
                 }
-                Act::Start { task } => put(Event::Status { task: task.clone(), status: Status::Doing }),
-                Act::Focus { .. } | Act::Compose { .. } => {}
+                Act::Start { task } | Act::Begin { task: Some(task), .. } => put(Event::Status { task: task.clone(), status: Status::Doing }),
+                Act::Begin { .. } | Act::Focus { .. } | Act::Compose { .. } => {}
             }
         }
-        if let Some(Fresh { task: Some(t), .. }) = &fresh {
-            put(Event::Status { task: t.clone(), status: Status::Doing });
-        }
-        let text = self.describe(&acts, fresh.as_ref());
+        let text = self.describe(&acts);
         self.notice = None;
-        self.hold = Some(Hold { text, since: Instant::now(), acts, fresh, entries, asked });
+        self.hold = Some(Hold { text, since: Instant::now(), acts, entries, item, asked });
         self.rebuild();
-        cx.notify();
+        self.touch(cx);
     }
 
-    fn describe(&self, acts: &[Act], fresh: Option<&Fresh>) -> String {
+    fn describe(&self, acts: &[Act]) -> String {
         let title = |id: &str| self.snap.task(id).map_or(id.to_string(), |t| t.task.title.clone());
-        if let Some(m) = fresh {
-            return match &m.task {
+        if let Some(Act::Begin { task, .. }) = acts.first() {
+            return match task {
                 Some(t) => format!("Starting an agent on {}.", title(t)),
                 None => "Starting an agent on the plan.".into(),
             };
@@ -806,6 +795,7 @@ impl Be9 {
     /// The five seconds are over: now it really happens.
     fn commit(&mut self, cx: &mut Context<Self>) {
         let Some(h) = self.hold.take() else { return };
+        self.dirty = true;
         if self.sample {
             self.log.extend(h.entries);
             self.rebuild();
@@ -823,10 +813,7 @@ impl Be9 {
             let (done, log) = cx
                 .background_executor()
                 .spawn(async move {
-                    let done = match &h.fresh {
-                        Some(m) => data::start_with(&store, &snap, m),
-                        None => be9_adapters::perform(&store, &snap, &h.acts, None),
-                    };
+                    let done = be9_adapters::perform(&store, &snap, &h.acts, None);
                     (done, store.log())
                 })
                 .await;
@@ -850,6 +837,7 @@ impl Be9 {
     pub fn undo(&mut self, window: &mut Window, cx: &mut Context<Self>) {
         let Some(h) = self.hold.take() else { return };
         self.message = None;
+        self.dirty = true;
         self.rebuild();
         if let Some(d) = h.asked {
             self.ask(Some(&d), window, cx);
@@ -906,7 +894,7 @@ impl Be9 {
         cx.spawn(async move |this, cx| {
             cx.background_executor().timer(Duration::from_millis(320)).await;
             let _ = this.update(cx, |this, cx| {
-                this.start_hold(vec![Act::Log { event: Event::Answer { decision: id.clone(), choice, note } }], None, Some(id), cx);
+                this.start_hold(vec![Act::Log { event: Event::Answer { decision: id.clone(), choice, note } }], Some(id), None, cx);
                 if let Mode::Focus(a) = &mut this.mode {
                     a.answered += 1;
                     a.freed += freed;
@@ -1020,7 +1008,7 @@ impl Be9 {
         self.mode = Mode::Normal;
         self.focus_handle.focus(window, cx);
         if sessions.is_empty() {
-            self.start_hold(vec![], Some(Fresh { task, text }), None, cx);
+            self.start_hold(vec![Act::Begin { task, text }], None, None, cx);
         } else {
             let acts = sessions.into_iter().map(|session| Act::Tell { session, text: text.clone() }).collect();
             self.start_hold(acts, None, None, cx);

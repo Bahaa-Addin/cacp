@@ -2,7 +2,7 @@
 name = "be9-core"
 version.workspace = true
 edition.workspace = true
-license.workspace = true
+publish.workspace = true
 description = "Be9's source of truth: the plan, the log, and the fixed rules that judge the work."
 
 [dependencies]

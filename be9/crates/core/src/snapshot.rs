@@ -294,6 +294,8 @@ impl Snapshot {
         let mut answers: HashMap<String, Answered> = HashMap::new();
         let mut asked: Vec<(Decision, String)> = plan.decisions.iter().map(|d| (d.clone(), "the plan".to_string())).collect();
         let mut rounds: Vec<Judged> = vec![];
+        // Starting work ends the quiet, before its first round has landed.
+        let mut started: Option<i64> = None;
         let mut told: Vec<Told> = vec![];
         let mut finished: HashSet<String> = HashSet::new();
         let mut counted_from = 0;
@@ -313,6 +315,9 @@ impl Snapshot {
                         finished.insert(task.clone());
                     } else {
                         finished.remove(&task);
+                    }
+                    if s == Status::Doing {
+                        started = Some(e.at);
                     }
                     last.insert(task.clone(), e.at);
                     status.insert(task, s);
@@ -538,7 +543,7 @@ impl Snapshot {
             core_total: open_view.map_or(0, |p| p.core_total),
             core_left: open_view.map_or(0, |p| p.core_total - p.core_done),
             all_shipped: !phases.is_empty() && phases.iter().all(|p| p.shipped),
-            last_round: rounds.iter().map(|r| r.round.ended).max(),
+            last_round: rounds.iter().map(|r| r.round.ended).max().map(|t| t.max(started.unwrap_or(t))),
             now,
         });
 

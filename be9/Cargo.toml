@@ -7,7 +7,7 @@ default-members = ["crates/core", "crates/adapters", "crates/cli", "crates/tui"]
 [workspace.package]
 version = "0.1.0"
 edition = "2024"
-license = "Apache-2.0"
+publish = false
 
 [workspace.dependencies]
 be9-core = { path = "crates/core" }

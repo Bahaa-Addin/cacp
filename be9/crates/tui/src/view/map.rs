@@ -71,7 +71,7 @@ pub fn draw(p: &mut Pane) {
     let height = |pod: &Pod| 2 + pod.tasks.len().div_ceil(per).max(1) as i32;
     let tallest = (0..columns).map(|c| pods.iter().filter(|p| p.depth as i32 == c).map(height).sum::<i32>()).max().unwrap_or(0);
     let widest = pods.iter().map(|p| width(&p.name)).max().unwrap_or(0) + 7;
-    if p.w() < 78 || p.h() < 24 || col < widest.min(19) || y + 1 + tallest > p.h() {
+    if p.w() < 78 || p.h() < 24 || col < widest.min(26) || y + 1 + tallest > p.h() {
         return lines(p, y, &pods, here.as_deref(), &busy);
     }
 
@@ -121,7 +121,7 @@ pub fn draw(p: &mut Pane) {
 /// One line per module, when there is no room for the drawing.
 fn lines(p: &mut Pane, y: i32, pods: &[Pod], here: Option<&str>, busy: &[String]) {
     let t = &p.app.theme;
-    let name_w = pods.iter().map(|p| width(&p.name)).max().unwrap_or(0).min(24);
+    let name_w = pods.iter().map(|p| width(&p.name)).max().unwrap_or(0).min(p.w() * 45 / 100);
     let x = name_w + 5;
     let room = ((p.h() - y).max(1)) as usize;
     let at = pods.iter().position(|q| Some(q.id.as_str()) == here).unwrap_or(0);

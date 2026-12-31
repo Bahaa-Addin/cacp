@@ -124,3 +124,32 @@ Cons:
 
 ### Revisit Trigger
 Revisit when concurrency, retry complexity, or production readiness requires a durable queue backend or different object-storage strategy.
+
+---
+
+## DEC-006: Build Be9 as a Native Rust Workspace Beside the TypeScript Skeleton
+- Date: 2026-12-31
+- Status: Accepted
+
+### Context
+Be9 is the product direction for the control plane: a CLI, a terminal view and a GPUI desktop app over existing agent tools. GPUI is a Rust framework, and the product has to run on the person's machine, next to the agents, without Docker or a server.
+
+### Decision
+- `be9/` is a self-contained Cargo workspace in this repository.
+- One core crate owns the plan, the append-only log and every judgment. Views only draw its snapshot.
+- State is files in the project's `.be9/` folder. No database, no daemon.
+- Judgments are fixed rules, never a model call.
+- Agent tools sit behind one adapter trait.
+
+### Trade-Offs
+Pros:
+- one source of truth for three front ends
+- judgments are repeatable and explainable
+- nothing to operate
+Cons:
+- two stacks in one repository
+- GPUI is pre-1.0 and may break between releases
+- reading agents' own session files depends on their formats
+
+### Revisit Trigger
+Revisit when teams need to share live state, or when the TypeScript skeleton is retired.

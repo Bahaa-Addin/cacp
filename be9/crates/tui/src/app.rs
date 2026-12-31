@@ -52,8 +52,10 @@ pub enum Target {
     Session(String),
     Module { name: String, sessions: Vec<String> },
     Every { sessions: Vec<String> },
-    /// Nobody works on this ready task: `enter` starts an agent.
+    /// Nobody works on this ready task: starts an agent on it, with or without words.
     Start(String),
+    /// There is no plan yet: starts an agent on what the person describes.
+    Plan,
     /// There is nobody to tell. Says why.
     Nobody(String),
 }
@@ -66,6 +68,14 @@ pub struct Tell {
     pub ready: Vec<String>,
     /// Which ready-made line is highlighted.
     pub pick: Option<usize>,
+}
+
+impl Tell {
+    /// The ready-made lines only make sense for an agent that is already at work.
+    pub fn offers_ready(&self) -> bool {
+        let running = matches!(self.targets[self.at], Target::Session(_) | Target::Module { .. } | Target::Every { .. });
+        running && self.input.text.is_empty() && !self.ready.is_empty()
+    }
 }
 
 #[derive(Debug, Clone, Default)]
@@ -141,8 +151,6 @@ pub struct App {
     pub problem: Option<String>,
     pub holds: Vec<Hold>,
     pub notice: Option<(String, Instant)>,
-    /// Messages sent since the start: session and time.
-    pub told: Vec<(String, i64)>,
     /// Acts to carry out, in order.
     pub outbox: Vec<Vec<Act>>,
     pub quit: bool,
@@ -180,7 +188,6 @@ impl App {
             problem: None,
             holds: vec![],
             notice: None,
-            told: vec![],
             outbox: vec![],
             quit: false,
             now,
@@ -411,11 +418,6 @@ impl App {
         let Held::Deliver(acts) = h.what else { return };
         if let Some(id) = h.item {
             self.settling.push((id, false));
-        }
-        for a in &acts {
-            if let Act::Tell { session, .. } = a {
-                self.told.push((session.clone(), be9_core::now()));
-            }
         }
         self.outbox.push(acts);
     }
@@ -671,11 +673,12 @@ impl App {
             .iter()
             .filter_map(|(r, h)| id(h).map(|i| (i, r.x as i32, r.y as i32)))
             .collect();
-        let Some((_, x, y)) = from.and_then(|f| spots.iter().find(|s| s.0 == f)).cloned() else {
+        let Some((_, x, y)) = from.as_ref().and_then(|f| spots.iter().find(|s| s.0 == *f)).cloned() else {
             return spots.first().map(|s| s.0.clone());
         };
         spots
             .iter()
+            .filter(|s| (s.1, s.2) != (x, y) && Some(&s.0) != from.as_ref())
             .filter_map(|(i, sx, sy)| {
                 let (dx, dy) = (sx - x, (sy - y) * 2);
                 let (ahead, aside) = match d {
@@ -863,8 +866,10 @@ impl App {
                 _ => {}
             }
         }
-        if let [Act::Start { task }] = acts {
-            return Some(format!("Starting an agent on {}.", title(task)));
+        match acts {
+            [Act::Start { task } | Act::Begin { task: Some(task), .. }] => return Some(format!("Starting an agent on {}.", title(task))),
+            [Act::Begin { task: None, .. }] => return Some("Starting an agent on the plan.".into()),
+            _ => {}
         }
         match tells.as_slice() {
             [] => None,
@@ -1013,8 +1018,11 @@ impl App {
         if !every.is_empty() && every != first {
             targets.push(Target::Every { sessions: every });
         }
+        if self.snap.tasks.is_empty() {
+            targets.push(Target::Plan);
+        }
         if targets.is_empty() {
-            targets.push(Target::Nobody("No agent is running here yet. Start one in this folder, then press t again.".into()));
+            targets.push(Target::Nobody("No agent is running here.".into()));
         }
         let mut ready = vec!["Stop here. Ship it with the known gaps.".to_string()];
         if let Some(t) = task {
@@ -1029,11 +1037,14 @@ impl App {
 
     fn tell_key(&mut self, mut t: Tell, key: KeyEvent) {
         let target = t.targets[t.at].clone();
-        let writes = !matches!(target, Target::Start(_) | Target::Nobody(_));
+        let writes = !matches!(target, Target::Nobody(_));
         match key.code {
             KeyCode::Esc => return,
-            KeyCode::Tab => t.at = (t.at + 1) % t.targets.len(),
-            KeyCode::BackTab => t.at = (t.at + t.targets.len() - 1) % t.targets.len(),
+            KeyCode::Tab | KeyCode::BackTab => {
+                let by = if key.code == KeyCode::Tab { 1 } else { t.targets.len() - 1 };
+                t.at = (t.at + by) % t.targets.len();
+                t.pick = None;
+            }
             KeyCode::Enter => {
                 let text = match t.pick {
                     Some(i) => t.ready[i].clone(),
@@ -1042,10 +1053,15 @@ impl App {
                 let sessions = match target {
                     Target::Session(s) => vec![s],
                     Target::Module { sessions, .. } | Target::Every { sessions } => sessions,
-                    Target::Start(task) => {
-                        let acts = vec![Act::Start { task }];
-                        let line = self.describe(&acts).unwrap_or_default();
-                        return self.hold(line, None, acts);
+                    Target::Plan if text.is_empty() => vec![],
+                    Target::Start(_) | Target::Plan => {
+                        let task = if let Target::Start(id) = target { Some(id) } else { None };
+                        let act = match task {
+                            Some(task) if text.is_empty() => Act::Start { task },
+                            task => Act::Begin { task, text },
+                        };
+                        let line = self.describe(std::slice::from_ref(&act)).unwrap_or_default();
+                        return self.hold(line, None, vec![act]);
                     }
                     Target::Nobody(_) => return,
                 };
@@ -1060,10 +1076,10 @@ impl App {
                     return self.hold(line, item, acts);
                 }
             }
-            KeyCode::Up if writes && t.input.text.is_empty() && !t.ready.is_empty() => {
+            KeyCode::Up if t.offers_ready() => {
                 t.pick = Some(t.pick.map_or(t.ready.len() - 1, |p| p.saturating_sub(1)));
             }
-            KeyCode::Down if writes && t.input.text.is_empty() => {
+            KeyCode::Down if t.offers_ready() => {
                 t.pick = t.pick.and_then(|p| (p + 1 < t.ready.len()).then_some(p + 1));
             }
             _ if writes => {

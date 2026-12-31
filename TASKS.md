@@ -21,6 +21,14 @@
   - [ ] worker uses the real adapter behind the same port
   - [ ] failure and observability behavior updated
 
+### BE9-001
+- Title: Prove Be9 against real agent sessions
+- Description: Run `be9 doctor` where Claude Code, Codex, T3 Code and Orca are in use, then tell and start one session of each.
+- Acceptance Criteria:
+  - [ ] sessions and rounds match what each tool shows
+  - [ ] an instruction reaches a session of each tool
+  - [ ] a started task lands a judged round
+
 ## Blocked
 ### TASK-010
 - Blocker: real provider choice not yet finalized

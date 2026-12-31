@@ -113,6 +113,8 @@ fn answering_a_drift_starts_the_count_again() {
 fn quiet_is_stalled_and_empty_is_starting() {
     let log = [Entry { at: NOW - 3 * 86_400, by: "t".into(), event: Event::Round(Round { id: "a".into(), task: Some("L-12".into()), ended: NOW - 3 * 86_400, files: vec!["crates/sync/a".into()], ..Default::default() }) }];
     assert_eq!(build(&log).course.heading, Heading::Stalled);
+    let started = [log[0].clone(), at(1, Event::Status { task: "L-13".into(), status: Status::Doing })];
+    assert_ne!(build(&started).course.heading, Heading::Stalled);
     let s = Snapshot::build(&Plan::default(), &[], &Observation::default(), NOW);
     assert_eq!(s.course.heading, Heading::JustStarting);
     assert!(s.attention.is_empty() && s.default_task().is_none());

@@ -8,7 +8,7 @@ pub mod view;
 
 use anyhow::{Context, Result};
 use app::App;
-use be9_core::{Act, Entry, Observation, Plan, Snapshot, Store, now, sample};
+use be9_core::{Act, Entry, Event, Observation, Plan, Snapshot, Store, now, sample};
 use ratatui::crossterm::event::{
     self, DisableBracketedPaste, DisableMouseCapture, EnableBracketedPaste, EnableMouseCapture, Event as Input, KeyEventKind,
 };
@@ -144,7 +144,7 @@ fn one_line(e: &anyhow::Error, store: &Store) -> String {
 }
 
 fn speaks(acts: &[Act]) -> bool {
-    acts.iter().any(|a| matches!(a, Act::Tell { .. } | Act::Start { .. }))
+    acts.iter().any(|a| matches!(a, Act::Tell { .. } | Act::Start { .. } | Act::Begin { .. }))
 }
 
 enum World {
@@ -190,9 +190,15 @@ impl Sample {
     pub fn turn(&mut self, app: &mut App) {
         for acts in std::mem::take(&mut app.outbox) {
             for a in &acts {
-                if let Act::Log { event } = a {
-                    self.log.push(Entry { at: now(), by: "you".into(), event: event.clone() });
-                }
+                let event = match a {
+                    Act::Log { event } => event.clone(),
+                    Act::Tell { session, .. } => {
+                        let s = self.seen.sessions.iter().find(|s| s.id == *session);
+                        Event::Told { tool: s.map(|s| s.tool.clone()).unwrap_or_default(), session: session.clone(), task: None }
+                    }
+                    _ => continue,
+                };
+                self.log.push(Entry { at: now(), by: "you".into(), event });
             }
             app.did(Ok("This is the sample project, so no agent was reached.".into()), speaks(&acts));
             app.set_snapshot(self.snapshot());

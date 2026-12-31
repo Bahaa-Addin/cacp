@@ -105,7 +105,7 @@ pub fn side(p: &mut Pane) {
             y += 1;
         }
         if r.round.files.len() > 3 {
-            p.put(1, y, &format!("and {} more files", r.round.files.len() - 3), t.dim);
+            p.put(1, y, &format!("and {}", count(r.round.files.len() - 3, "more file", "more files")), t.dim);
             y += 1;
         }
         y += 1;

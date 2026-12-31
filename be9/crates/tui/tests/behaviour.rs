@@ -88,7 +88,7 @@ fn large() -> Plan {
 fn every_perspective_shares_one_selection() {
     let mut h = Hands::sample();
     assert_eq!(h.app.sel.as_deref(), Some("L-12"));
-    h.press(KeyCode::Right);
+    h.press(KeyCode::Up);
     assert_eq!(h.app.sel.as_deref(), Some("L-13"));
     for (key, view) in [('2', View::Chain), ('3', View::Map), ('4', View::Rounds), ('5', View::You), ('1', View::Course)] {
         h.keys(&key.to_string());
@@ -169,6 +169,12 @@ fn a_message_waits_five_seconds_and_undo_stops_it() {
     h.wait(Duration::from_millis(1));
     assert_eq!(h.sent(), vec![Act::Tell { session: "s1".into(), text: "hello".into() }]);
 
+    // Once sent, it shows in the agent's lane.
+    let mut world = Sample::new();
+    h.app.outbox = vec![vec![Act::Tell { session: "s1".into(), text: "hello".into() }]];
+    world.turn(&mut h.app);
+    assert_eq!(h.app.snap.told.len(), 1);
+
     // Quitting delivers what still waits.
     tell(&mut h);
     h.keys("q");
@@ -203,12 +209,28 @@ fn a_task_nobody_is_on_offers_to_start_an_agent() {
     h.press(KeyCode::Enter);
     h.wait(HOLD);
     assert_eq!(h.sent(), vec![Act::Start { task: "L-17".into() }]);
+    h.keys("tkeep it small");
+    h.press(KeyCode::Enter);
+    h.wait(HOLD);
+    assert_eq!(h.sent(), vec![Act::Begin { task: Some("L-17".into()), text: "keep it small".into() }]);
     h.app.select("L-15");
     h.keys("t");
     assert!(h.draw().contains("Nobody is on Conflict message."));
     h.press(KeyCode::Enter);
     h.wait(HOLD);
     assert!(h.sent().is_empty());
+}
+
+#[test]
+fn an_empty_project_starts_with_the_persons_words() {
+    let mut h = Hands::on(Snapshot::build(&Plan::default(), &[], &Observation::default(), now()));
+    h.keys("t");
+    h.press(KeyCode::Enter); // Nothing said, nothing started.
+    assert!(h.app.holds.is_empty());
+    h.keys("a trip planner");
+    h.press(KeyCode::Enter);
+    h.wait(HOLD);
+    assert_eq!(h.sent(), vec![Act::Begin { task: None, text: "a trip planner".into() }]);
 }
 
 #[test]

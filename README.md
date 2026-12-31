@@ -2,6 +2,9 @@
 
 This repository is the first runnable monorepo skeleton for **CACP (Coding Agent Control Plane)**.
 
+## Be9
+[`be9/`](be9/README.md) is the native control plane: a CLI, a terminal view and a desktop app over Claude Code, Codex, T3 Code and Orca. It runs on its own and shares no code with the skeleton below.
+
 ## What ships in this slice
 - `apps/web`: Next.js control-plane dashboard on `http://localhost:3000`
 - `apps/api`: Fastify API on `http://localhost:4001`
